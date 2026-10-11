@@ -1,0 +1,67 @@
+version: "2"
+
+run:
+  build-tags:
+    - e2e
+
+linters:
+  enable:
+    - asciicheck
+    - bodyclose
+    - dupl
+    - gocognit
+    - goconst
+    - gocritic
+    - revive
+    - nakedret
+    - nestif
+    - prealloc
+    - unconvert
+    - whitespace
+    - lll
+    - govet
+    - staticcheck
+    - errcheck
+    - unused
+    - ineffassign
+    - errorlint
+    - funlen
+    - wrapcheck
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+    paths:
+      - mock_.*\.go$
+    rules:
+      # Godog step glue is repetitive registration; complexity limits add noise.
+      - path: e2e/
+        linters:
+          - gocognit
+          - funlen
+          - dupl
+          - wrapcheck
+      # Table-driven tests repeat fixture strings and case lists by design.
+      - path: _test\.go$
+        linters:
+          - goconst
+          - funlen
+          - wrapcheck
+  settings:
+    funlen:
+      lines: 100
+      statements: 50
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+    - gofumpt
+  exclusions:
+    generated: lax
+    paths:
+      - mock_.*\.go$

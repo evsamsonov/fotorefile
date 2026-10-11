@@ -1,0 +1,14 @@
+all: false
+dir: '{{.InterfaceDir}}'
+filename: 'mock_{{ .InterfaceName | snakecase }}.go'
+structname: Mock{{.InterfaceName}}
+pkgname: '{{.SrcPackageName}}'
+inpackage: true
+formatter: goimports
+template: testify
+template-data:
+  unroll-variadic: true
+packages:
+  github.com/evsamsonov/fotorefile/internal/media:
+    interfaces:
+      Provider:

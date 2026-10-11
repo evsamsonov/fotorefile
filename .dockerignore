@@ -1,0 +1,11 @@
+.git
+.cursor
+.fotorefile
+bin
+**/.*
+!go.mod
+!go.sum
+review-todo.md
+openspec
+*.md
+!README.md

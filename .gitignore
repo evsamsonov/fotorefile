@@ -1,0 +1,4 @@
+.cursor
+.fotorefile
+bin/*
+/vendor/
