@@ -3,3 +3,5 @@
 .fotorefile
 bin/*
 /vendor/
+
+.vscode/
