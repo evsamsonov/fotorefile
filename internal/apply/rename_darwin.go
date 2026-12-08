@@ -3,9 +3,6 @@
 package apply
 
 import (
-	"errors"
-	"fmt"
-
 	"golang.org/x/sys/unix"
 )
 
@@ -16,8 +13,5 @@ func renameNoReplace(oldpath, newpath string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, unix.EEXIST) {
-		return fmt.Errorf("%w: %s", ErrExists, newpath)
-	}
-	return fmt.Errorf("rename %q → %q: %w", oldpath, newpath, err)
+	return wrapRenameError(oldpath, newpath, err)
 }

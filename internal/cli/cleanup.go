@@ -1,9 +1,15 @@
 package cli
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/charmbracelet/huh"
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
 	"github.com/evsamsonov/fotorefile/internal/cleanup"
@@ -19,24 +25,34 @@ type cleanupConfirmer interface {
 type huhCleanupConfirmer struct{}
 
 func (a *app) newCleanupCmd() *cobra.Command {
-	var yes bool
-	confirmer := a.cleanupConfirm
-	if confirmer == nil {
-		confirmer = huhCleanupConfirmer{}
-	}
+	var (
+		yes    bool
+		dryRun bool
+	)
 	cmd := &cobra.Command{
 		Use:   "cleanup",
 		Short: "Delete confirmed duplicates after a successful layout",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runCleanup(cmd, a.db, yes, confirmer)
+			confirmer := a.cleanupConfirm
+			if confirmer == nil {
+				confirmer = newCleanupConfirmer(cmd)
+			}
+			return runCleanup(cmd, a.db, yes, dryRun, confirmer)
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "delete without an interactive confirmation prompt")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the report and exit without confirming or deleting")
 	return cmd
 }
 
-func runCleanup(cmd *cobra.Command, db *storage.DB, yes bool, confirmer cleanupConfirmer) error {
+func runCleanup(
+	cmd *cobra.Command,
+	db *storage.DB,
+	yes bool,
+	dryRun bool,
+	confirmer cleanupConfirmer,
+) error {
 	ctx := cmd.Context()
 	builder := cleanup.NewBuilder(db)
 
@@ -48,6 +64,13 @@ func runCleanup(cmd *cobra.Command, db *storage.DB, yes bool, confirmer cleanupC
 	out := cmd.OutOrStdout()
 	if _, err := fmt.Fprint(out, report.Format()); err != nil {
 		return fmt.Errorf("write output: %w", err)
+	}
+
+	if dryRun {
+		if _, err := fmt.Fprintln(out, "\nDry run: no files were deleted."); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+		return nil
 	}
 
 	ready := report.ReadyCount()
@@ -85,6 +108,51 @@ func runCleanup(cmd *cobra.Command, db *storage.DB, yes bool, confirmer cleanupC
 		return fmt.Errorf("cleanup finished with %d deletion(s) not journaled", result.JournalErrors)
 	}
 	return nil
+}
+
+// newCleanupConfirmer keeps the interactive huh form for terminals and falls
+// back to a plain line prompt otherwise, so cleanup driving from a script (no
+// TTY) neither renders a form nor hangs.
+func newCleanupConfirmer(cmd *cobra.Command) cleanupConfirmer {
+	if isTerminalReader(cmd.InOrStdin()) && isTerminalWriter(cmd.OutOrStdout()) {
+		return huhCleanupConfirmer{}
+	}
+	return lineCleanupConfirmer{in: cmd.InOrStdin(), out: cmd.OutOrStdout()}
+}
+
+func isTerminalReader(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	return ok && isatty.IsTerminal(f.Fd())
+}
+
+func isTerminalWriter(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && isatty.IsTerminal(f.Fd())
+}
+
+// lineCleanupConfirmer reads one line from in: "y"/"yes" (case-insensitive)
+// confirms, anything else — including EOF — cancels.
+type lineCleanupConfirmer struct {
+	in  io.Reader
+	out io.Writer
+}
+
+func (c lineCleanupConfirmer) Confirm(readyCount int) (bool, error) {
+	if c.out != nil {
+		if _, err := fmt.Fprintf(c.out, "Delete %d file(s)? [y/N] ", readyCount); err != nil {
+			return false, fmt.Errorf("write prompt: %w", err)
+		}
+	}
+
+	answer, err := bufio.NewReader(c.in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("read confirmation: %w", err)
+	}
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
 }
 
 func (huhCleanupConfirmer) Confirm(readyCount int) (bool, error) {

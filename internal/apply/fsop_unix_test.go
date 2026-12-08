@@ -33,6 +33,20 @@ func TestMove_SameFSRename(t *testing.T) {
 	assert.Equal(t, "rename-me", string(got))
 }
 
+func TestCopy_PreservesSourceMode(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.bin")
+	dst := filepath.Join(dir, "out", "dst.bin")
+	mustWrite(t, src, []byte("mode-check"))
+	require.NoError(t, os.Chmod(src, 0o640))
+
+	require.NoError(t, apply.Copy(src, dst, ""))
+
+	info, err := os.Stat(dst)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+}
+
 func mustStatT(t *testing.T, path string) *syscall.Stat_t {
 	t.Helper()
 	info, err := os.Stat(path)
