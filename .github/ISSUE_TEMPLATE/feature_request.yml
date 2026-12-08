@@ -1,0 +1,66 @@
+name: Feature request
+description: Propose a change or a new capability for fotorefile
+title: "feature: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the problem before the solution. Check
+        [docs/limitations.md](https://github.com/evsamsonov/fotorefile/blob/master/docs/limitations.md)
+        and the scope in the README first; some ideas are intentionally out of
+        scope for v0.1 (GUI, JSON output, undo, Windows support, exFAT fallback).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what makes it hard today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, command, or flag you would like.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing commands, scripts, or workarounds you tried.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Scanning and metadata
+        - Planning and templates
+        - Apply and move/copy
+        - Cleanup and duplicates
+        - Database and recovery
+        - Documentation
+        - Build, CI, or release
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Archive size, filesystems, example file names, or mockups.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: This request is within the project's documented scope, or I explain why the scope should change.
+          required: true

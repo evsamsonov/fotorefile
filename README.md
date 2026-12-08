@@ -1,80 +1,279 @@
 # fotorefile
 
-`fotorefile` is a Go command-line tool for organizing a large photo and video archive (for example a multi-terabyte disk accumulated over years): messy folders, meaningless filenames, duplicates, and split RAW+JPEG or Live Photo pairs. It scans a source, extracts metadata and file hashes, helps you interactively plan a predictable layout (for example `year/year-month/`) with meaningful names, and executes the plan as copy or move with verification — without losing data. Files are deleted only by a separate explicit command after a second check.
+`fotorefile` is a Go command-line tool for organizing a large photo and video
+archive (for example a multi-terabyte disk accumulated over years): messy
+folders, meaningless filenames, duplicates, and split RAW+JPEG or Live Photo
+pairs. It scans a source, extracts metadata and file hashes, helps you plan a
+predictable layout (for example `year/year-month/`) with meaningful names, and
+executes the plan as copy or move with verification — without losing data.
+Files leave the source only through an explicit `move`; duplicate deletion is a
+separate explicit command after a second check.
 
-All process state (sources, file metadata, the operation plan, and the journal) lives in a single SQLite database, so each phase can resume after an interruption.
+All process state (sources, file metadata, the operation plan, and the journal)
+lives in a single SQLite database, so each phase can resume after an
+interruption. The database is a cache: the media on disk is the source of truth.
 
-This project is under active development.
+This is the `v0.1.0` public release. See [CHANGELOG.md](CHANGELOG.md) for what
+changed and [docs/limitations.md](docs/limitations.md) before using the tool on
+an archive you cannot restore from a backup.
+
+## Demo
+
+A scripted terminal demo lives in [`docs/demo.tape`](docs/demo.tape). It creates
+a small synthetic tree, scans it, creates a plan, applies it, and shows
+`cleanup --dry-run`. Render it with [VHS](https://github.com/charmbracelet/vhs):
+
+```bash
+vhs docs/demo.tape
+```
+
+No rendered GIF is checked in; the command produces `docs/demo.gif` locally.
 
 ## Command pipeline
 
-The main workflow is four commands, each reading and writing the shared database:
+The main workflow is four commands, each reading and writing the shared
+database:
 
+```text
+fotorefile scan <path>  →  fotorefile plan  →  fotorefile apply  →  fotorefile cleanup
 ```
-fotorefile scan <path>   →   fotorefile plan   →   fotorefile apply   →   fotorefile cleanup
+
+- **`scan <path>`** walks the given directory, registers it as a source in the
+  database, extracts file metadata (primarily capture date), and computes hashes
+  for duplicate detection. Related files (RAW+JPEG, Live Photo, sidecars) are
+  grouped. Scans are incremental and resumable: a rerun does not reread files
+  that have not changed.
+- **`plan`** is an interactive wizard that, using previous scans, helps choose
+  the destination, copy/move mode, folder-layout and filename templates, and
+  policies for duplicates and files without a reliable capture date. The result
+  is an operation plan stored in the database; nothing on disk is changed.
+- **`apply`** executes the plan: copies or moves files, verifies the hash after
+  writing, keeps an operation journal, and can resume after an interruption.
+  A move deletes a source only after verified placement. Existing destination
+  files are never overwritten.
+- **`cleanup`** is a separate explicit command that deletes confirmed duplicates
+  left behind by an applied plan. It first prints a report of candidates (files
+  skipped by `apply` because identical content already exists in the target
+  archive), re-reading and re-hashing both the candidate and its canonical copy.
+  Any mismatch skips that file with a reason. Deletion happens only after
+  explicit confirmation (`--yes` for scripts), and every deletion is journaled.
+  This is the only command whose purpose is deletion; `apply` removes a source
+  only as part of a successful `move`.
+
+Plan and source management:
+
+- **`plan list`** — list saved plans with id, creation time, mode, target,
+  status, and operation count.
+- **`plan show [id]`** — print a human-readable report for a saved plan.
+- **`plan export [id]`** — export operations as TSV (`src`, `dst`, `op`,
+  `category`).
+- **`plan rm <id>`** — delete a saved plan and its operations after confirmation
+  (`--yes` for scripts). Files on disk are not touched; journal records of
+  completed operations are kept.
+- **`sources`** / **`sources rm <source>`** — list registered sources and remove
+  a finished source from the database (files on disk are not touched).
+
+Run `fotorefile --help` or `fotorefile <command> --help` for the exact flags.
+
+## Installation
+
+### Prebuilt release archives
+
+Download the archive for your OS and architecture from the
+[Releases page](https://github.com/evsamsonov/fotorefile/releases), verify the
+published checksum, and extract it. Archives contain the `fotorefile` binary,
+`LICENSE`, `NOTICE`, and `THIRD_PARTY_LICENSES.md`.
+
+Supported release targets:
+
+| Platform | Architectures | Status |
+| --- | --- | --- |
+| Linux | `amd64`, `arm64` | Supported and tested in CI |
+| macOS | `amd64`, `arm64` | Supported and tested in CI |
+| Windows | — | **Not supported or tested; no release archives** |
+
+The code may compile on Windows, but the atomic no-replace rename used by `move`
+is only implemented for Linux and macOS. Do not use Windows for a real archive.
+
+### `go install`
+
+With the Go version from `go.mod`:
+
+```bash
+go install github.com/evsamsonov/fotorefile/cmd/fotorefile@v0.1.0
+fotorefile --version
 ```
 
-- **`scan <path>`** — walks the given directory, registers it as a source in the database, extracts file metadata (primarily capture date) and computes hashes for later duplicate detection. Related files (RAW+JPEG, Live Photo, sidecars) are grouped. Scans are incremental and resumable: a rerun on the same source does not reread files that have not changed.
-- **`plan`** — an interactive wizard that, using data from previous scans, helps choose the destination, copy/move mode, folder-layout and filename templates, and policies for duplicates and files without a reliable capture date. The result is an operation plan stored in the database (nothing on disk is changed).
-- **`apply`** — executes the plan produced by `plan`: copies or moves files, verifies the hash after writing, keeps an operation journal, and can resume after an interruption. Source files are never deleted at this step.
-- **`cleanup`** — a separate explicit command to delete confirmed duplicates left behind by an applied plan. It first prints a report of candidates (files skipped by `apply` because their content already exists in the target archive), re-reading both the candidate and its canonical copy from disk to make sure nothing has changed or corrupted since the scan — any mismatch skips that file with a reason instead of deleting it. Deletion only happens after explicit confirmation (an interactive prompt, or `--yes`/`-y` for scripts) and every deletion is recorded in the journal. This is the only command that may delete files from disk.
+### Build from source
 
-There is also a command for managing sources:
-
-- **`sources`** / **`sources rm <source>`** — list sources registered in the database, and remove a finished source from the database (files on disk are not touched).
-
-The exact commands and flags are always available via `fotorefile --help` and `fotorefile <command> --help`.
-
-## State database (`--db`)
-
-Every command uses the shared SQLite database. The path is set with the global `--db` flag. The default is:
-
+```bash
+git clone https://github.com/evsamsonov/fotorefile.git
+cd fotorefile
+make build
+./bin/fotorefile --version
 ```
+
+Or with `go build` directly:
+
+```bash
+go build -o bin/fotorefile ./cmd/fotorefile
+```
+
+### macOS quarantine workaround
+
+The macOS binaries in `v0.1.0` are not signed or notarized. If macOS quarantines
+a downloaded binary, verify the checksum from the release page first, then
+remove the quarantine attribute:
+
+```bash
+xattr -d com.apple.quarantine ./fotorefile
+./fotorefile --version
+```
+
+If the attribute is on the extracted directory or archive instead, apply the
+command to that path. Do not disable Gatekeeper globally.
+
+## Quick start
+
+Scan a source, create a plan non-interactively, apply it, and inspect cleanup
+candidates without deleting anything:
+
+```bash
+# 1. Scan one or more source trees.
+fotorefile scan /Volumes/OldPhotos
+
+# 2. Create a copy plan. All choices are explicit, so the wizard is skipped.
+fotorefile plan \
+  --source /Volumes/OldPhotos \
+  --target /Volumes/Archive \
+  --mode copy \
+  --layout year-month-day \
+  --name datetime-orig \
+  --dup-policy keep-in-place \
+  --unsorted-policy unsorted-dir \
+  --yes
+
+# 3. Inspect the saved plan and execute it.
+fotorefile plan list
+fotorefile plan show 1
+fotorefile apply 1
+
+# 4. Report duplicate candidates without deleting them.
+fotorefile cleanup --dry-run
+
+# 5. Delete only after reviewing the report.
+fotorefile cleanup --yes
+```
+
+For an interactive plan, omit the flags and run `fotorefile plan`. The wizard
+asks for the same choices and shows a summary before saving.
+
+Use `--mode move` to move files instead of copying. In move mode, duplicates can
+be left in place or moved to `_duplicates/` inside the target. Files without a
+reliable date can go to `_unsorted/` (`--unsorted-policy unsorted-dir`) instead
+of being laid out by `mtime`.
+
+Try the workflow on the synthetic fixtures:
+
+```bash
+fotorefile --db /tmp/fotorefile-demo.sqlite scan testdata/media
+```
+
+## Global options
+
+| Flag | Meaning |
+| --- | --- |
+| `--db <path>` | SQLite state database. Default: `~/.fotorefile/db.sqlite`. |
+| `--verbose` | Enable debug logging, including parser panic stacks. |
+| `--version` | Print version, commit, and build date. |
+| `-h`, `--help` | Print help. |
+
+The database path can also be set per archive:
+
+```bash
+fotorefile --db /path/to/archive.sqlite scan /Volumes/Photos
+```
+
+## State database
+
+Every command uses the shared SQLite database. The default is:
+
+```text
 ~/.fotorefile/db.sqlite
 ```
 
-Use `--db` to point at another file, for example a separate database per archive:
+The database is a **cache**, not a backup. Keep it on a **local disk**. The
+inter-process lock uses `flock` through a `<db>.lock` file; `flock` is
+unreliable on NFS, SMB, and cloud-synced folders. On POSIX, the database file is
+mode `0600` and the default `~/.fotorefile` directory is created with mode
+`0700`.
 
-```bash
-fotorefile --db /path/to/other.sqlite scan /Volumes/Photos
-```
+In v0.1.0 every command takes an exclusive lock for the whole run, including
+read-only commands. If another process holds the lock, the command waits briefly
+and exits with a database-in-use error instead of modifying data. The lock is
+released by the kernel when the process exits, including a crash.
+
+See [docs/recovery.md](docs/recovery.md) for rescanning, interrupted `apply`,
+lock files, and how to restore a database. The migration and backup policy is
+described in [Schema versions and migrations](docs/recovery.md#schema-versions-and-migrations).
+
+## Upgrading to v0.1.0
+
+This release changes capture-date semantics to **naive wall-clock** values. EXIF
+dates and filename dates keep their recorded components; `mtime` uses local
+components; video dates use a recorded offset when available, otherwise the
+local components of the scanning machine. Dates from older versions may be
+shifted, especially near midnight.
+
+The database schema does not change, but existing databases and plans may
+contain dates computed with the old semantics:
+
+1. Back up the database.
+2. Run `scan` again for each source.
+3. Recreate plans that were not applied.
+
+A plain rescan is incremental and may not re-read unchanged files. If you need
+every date recomputed, start from a fresh database and rescan; see
+[docs/recovery.md](docs/recovery.md#upgrading-from-an-older-database).
+
+Windows releases were also removed in this release. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Metadata: exiftool recommended
 
-For metadata extraction (primarily capture date) `fotorefile` prefers the external [`exiftool`](https://exiftool.org/) utility, which covers nearly all photo and video formats, including HEIC and video containers. Install it with:
+For metadata extraction (primarily capture date), `fotorefile` prefers the
+external [`exiftool`](https://exiftool.org/) utility, which covers nearly all
+photo and video formats, including HEIC and video containers. Install it with:
 
 ```bash
 # macOS
 brew install exiftool
+
+# Debian/Ubuntu
+sudo apt-get install libimage-exiftool-perl
 ```
 
-If `exiftool` is not in `PATH`, the tool falls back to native metadata parsing. Format coverage is then limited (mainly JPEG/TIFF and basic video containers). For best results, install `exiftool`.
+If `exiftool` is not in `PATH`, the tool falls back to native metadata parsing.
+Format coverage is then limited: JPEG/TIFF EXIF and the `mvhd` box of ISO-BMFF
+video are supported, but HEIC EXIF is not. For best results, install `exiftool`.
+See [docs/limitations.md](docs/limitations.md#metadata-coverage-without-exiftool).
 
-## Build and run
+## Documentation
 
-Go is required (see the version in `go.mod`).
+| Document | Contents |
+| --- | --- |
+| [docs/limitations.md](docs/limitations.md) | Date semantics, metadata coverage, exFAT, path length, copy metadata, network disks, Windows, scope. |
+| [docs/recovery.md](docs/recovery.md) | Database rebuild, rescan, interrupted `apply`, `Ctrl+C`, locks, migration policy and backups, cleanup journal. |
+| [docs/manual-testing.md](docs/manual-testing.md) | Release checklist for HFS+, exFAT, network disks, large video, HEIC, interruption, quarantine, dry-run, permissions. |
+| [testdata/README.md](testdata/README.md) | Origin, license, and expected dates of the synthetic fixtures. |
+| [CHANGELOG.md](CHANGELOG.md) | Release history, including breaking changes. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, DCO, checks, and pull request requirements. |
+| [SECURITY.md](SECURITY.md) | Private vulnerability reporting and supported versions. |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community standards and enforcement. |
+| [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) | Runtime dependency licenses. |
 
-Build the binary:
-
-```bash
-go build ./cmd/fotorefile
-./fotorefile --help
-```
-
-Or run without an explicit build:
-
-```bash
-go run ./cmd/fotorefile --help
-```
-
-Example full cycle with one source:
-
-```bash
-go run ./cmd/fotorefile scan /Volumes/OldPhotos
-go run ./cmd/fotorefile plan
-go run ./cmd/fotorefile apply
-go run ./cmd/fotorefile cleanup
-```
+`openspec/` contains the project specifications and change history. It is
+intentionally written in Russian; user-facing documentation and code comments
+are in English.
 
 ## Tests
 
@@ -84,9 +283,14 @@ Unit tests (default):
 make test
 ```
 
-End-to-end tests drive the real `fotorefile` binary with [godog](https://github.com/cucumber/godog) scenarios under `e2e/features/` (scan + plan, English Gherkin). They assert user-visible behaviour (scan report, `plan export` TSV, disk unchanged) and run plan-invariant checks after each scenario that creates a plan.
+End-to-end tests drive the real `fotorefile` binary with
+[godog](https://github.com/cucumber/godog) scenarios under `e2e/features/`
+(English Gherkin). They assert user-visible behavior such as the scan report,
+`plan export` TSV, disk changes, `apply`, and `cleanup`, and run plan-invariant
+checks after each scenario that creates a plan.
 
-Locally, preferred isolation is Docker (read-only root FS, no network, tmpfs only):
+Locally, preferred isolation is Docker (read-only root FS, no network, tmpfs
+only):
 
 ```bash
 make e2e          # with exiftool + @small-disk
@@ -100,21 +304,47 @@ make e2e-local
 # optional: GODOG_TAGS='~@small-disk && ~@exiftool' make e2e-local
 ```
 
-Scenarios tagged `@exiftool` need exiftool in `PATH`. `@small-disk` needs `E2E_SMALL_DISK` pointing at a tiny volume (Docker provides `/small`).
+Scenarios tagged `@exiftool` need `exiftool` in `PATH`. `@small-disk` needs
+`E2E_SMALL_DISK` pointing at a tiny volume (Docker provides `/small`).
 
-Not covered by e2e (unit tests / out of scope): interactive TUI wizard steps, Ctrl+C mid-scan resume, progress-bar formatting.
+E2E coverage focuses on user-visible CLI behavior. Interactive wizard steps,
+progress-bar formatting, and filesystem-specific checks still need the manual
+checklist at [docs/manual-testing.md](docs/manual-testing.md).
 
 ## CI
 
-GitHub Actions (same layout as other Go repos):
+GitHub Actions:
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `lint.yml` | push / PR | golangci-lint v2.13 |
-| `test.yml` | push / PR | `go test -race` + coverage on ubuntu/macos (Codecov, soft-fail) |
-| `e2e.yml` | push / PR | godog e2e on ubuntu/macos × exiftool on/off |
-| `release.yml` | GitHub Release created | cross-compile `fotorefile` (linux/windows/darwin, amd64/arm64) |
+| `lint.yml` | push / PR | golangci-lint `v2.15.0` |
+| `test.yml` | push / PR | `go test -race` + coverage on Ubuntu and macOS (Codecov, soft-fail) |
+| `e2e.yml` | push / PR | godog e2e on Ubuntu and macOS, with and without exiftool |
+| `release.yml` | GitHub Release published | cross-compile Linux/macOS `amd64`/`arm64`, attach archives, `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`, and checksums |
 
-## TODO
+Additional repository checks for v0.1.0: Dependabot for Go modules and Actions,
+CodeQL, `govulncheck`, and a DCO check on pull requests.
 
-- Remove plans
+## Contributing
+
+Contributions are welcome. Every commit must be signed off with
+`git commit -s` (DCO, no CLA). Before opening a pull request, run:
+
+```bash
+make fix
+make lint
+make test
+make e2e-local
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Report security issues privately through [SECURITY.md](SECURITY.md), not in a
+public issue.
+
+## License
+
+`fotorefile` is licensed under the [Apache License 2.0](LICENSE). See
+[NOTICE](NOTICE) for the copyright notice and
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for dependency licenses.
+
+Copyright 2026 Evgeny Samsonov.

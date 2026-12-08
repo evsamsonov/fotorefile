@@ -1,0 +1,106 @@
+name: Bug report
+description: Report a reproducible problem with fotorefile
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please do not include real photo archives,
+        personal metadata, or credentials. Small synthetic files are preferred.
+
+        For security vulnerabilities, use the private process in
+        [SECURITY.md](https://github.com/evsamsonov/fotorefile/blob/master/SECURITY.md)
+        instead of opening a public issue.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `fotorefile --version`.
+      placeholder: "fotorefile v0.1.0 (commit ..., built ...)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation method
+      options:
+        - Prebuilt release archive
+        - go install
+        - Built from source
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and filesystem
+      description: Include the OS version and the filesystem of the source, target, and database.
+      placeholder: "macOS 15.2, source on APFS, target on exFAT USB, db on APFS"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: command
+    attributes:
+      label: Affected command
+      options:
+        - scan
+        - plan
+        - plan show / export
+        - plan list / rm
+        - apply
+        - cleanup
+        - sources
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a minimal synthetic tree. Include exact commands and flags.
+      placeholder: |
+        1. Create a directory with ...
+        2. Run `fotorefile --db /tmp/db.sqlite scan ...`
+        3. Run ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the full error text and exit code.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Re-run with `--verbose` if useful. Remove personal paths and metadata.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I can reproduce this on the latest release.
+          required: true
+        - label: This is not a security vulnerability or a documented limitation.
+          required: true
