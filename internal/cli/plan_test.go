@@ -45,8 +45,8 @@ func TestPlanNonInteractive_CategorySumAndTSV(t *testing.T) {
 	require.NoError(t, err)
 
 	db := openTestDB(t, dbPath)
-	defer func() { _ = db.Close() }()
 	saved, ops := mustLatestOps(t, db)
+	require.NoError(t, db.Close())
 	assertCategorySum(t, ops)
 
 	showOut, err := runCLI(t, "--db", dbPath, "plan", "show", strconv.FormatInt(saved.ID, 10))

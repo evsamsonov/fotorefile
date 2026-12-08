@@ -217,7 +217,6 @@ func TestCleanup_JournalFailure_ReturnsError(t *testing.T) {
 	cand := before.Candidates[0]
 
 	db := openTestDB(t, dbPath)
-	defer func() { _ = db.Close() }()
 	_, err := db.Exec(`
 CREATE TRIGGER fail_cleanup_delete
 BEFORE INSERT ON journal
@@ -226,6 +225,7 @@ BEGIN
     SELECT RAISE(ABORT, 'journal blocked');
 END`)
 	require.NoError(t, err)
+	require.NoError(t, db.Close())
 
 	out, err := runCLI(t, "--db", dbPath, "cleanup", "--yes")
 	require.Error(t, err)
@@ -233,6 +233,9 @@ END`)
 	assertContains(t, out, "Cleanup delete complete", "journal errors: 1")
 
 	assert.NoFileExists(t, cand.SrcPath)
+
+	db = openTestDB(t, dbPath)
+	defer func() { _ = db.Close() }()
 	assert.Empty(t, mustJournalRows(t, db, storage.JournalOpCleanupDelete))
 }
 
