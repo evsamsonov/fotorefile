@@ -3,7 +3,7 @@ name: release
 
 on:
   release:
-    types: [created]
+    types: [published]
 
 permissions:
   contents: write
@@ -13,20 +13,27 @@ jobs:
     name: Release Go Binary
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        goos: [linux, windows, darwin]
+        # Windows is not supported: the atomic no-overwrite rename is not implemented there.
+        goos: [linux, darwin]
         goarch: [amd64, arm64]
-        exclude:
-          - goos: windows
-            goarch: arm64
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so the tag ref and its commit are resolvable.
+          fetch-depth: 0
       - uses: wangyoucao577/go-release-action@v1
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goos: ${{ matrix.goos }}
           goarch: ${{ matrix.goarch }}
-          goversion: "1.27.2"
+          goversion: go.mod
           project_path: "./cmd/fotorefile"
           binary_name: "fotorefile"
-          extra_files: README.md
+          ldflags: >-
+            -X github.com/evsamsonov/fotorefile/internal/cli.version=${{ github.ref_name }}
+            -X github.com/evsamsonov/fotorefile/internal/cli.commit=${{ github.sha }}
+            -X github.com/evsamsonov/fotorefile/internal/cli.date=${{ github.event.release.published_at }}
+          extra_files: README.md LICENSE NOTICE THIRD_PARTY_LICENSES.md
+          sha256sum: "TRUE"

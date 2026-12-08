@@ -18,4 +18,5 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.14.0
+          # Keep in sync with the golangci/golangci-lint image tag in Makefile.
+          version: v2.15.0
