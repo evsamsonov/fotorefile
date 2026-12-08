@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -364,11 +365,75 @@ func TestSanitizeOrig(t *testing.T) {
 	assert.False(t, strings.ContainsAny(got, `/\:*?"<>|`), "sanitized orig still has forbidden chars: %q", got)
 	assert.Equal(t, "badnamewithchars", got)
 
-	long := strings.Repeat("a", MaxOrigLen+50)
-	got = Render(TokenOrig, takenAt, long)
-	assert.Equal(t, MaxOrigLen, utf8Len(got))
+	long := strings.Repeat("a", MaxOrigBytes+50)
+	assert.Len(t, Render(TokenOrig, takenAt, long), MaxOrigBytes)
+
+	tests := []struct {
+		name string
+		orig string
+	}{
+		{
+			name: "cyrillic",
+			orig: strings.Repeat("фото", 100),
+		},
+		{
+			name: "emoji",
+			orig: strings.Repeat("📷", 100),
+		},
+		{
+			name: "mixed",
+			orig: strings.Repeat("фото📷", 60),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rendered := Render(TokenOrig, takenAt, tt.orig)
+			assert.True(t, utf8.ValidString(rendered), "invalid UTF-8: %q", rendered)
+			assert.LessOrEqual(t, len(rendered), MaxOrigBytes)
+		})
+	}
 }
 
-func utf8Len(s string) int {
-	return len([]rune(s))
+func TestTruncateOrigBytes(t *testing.T) {
+	// Rune size decides how much of the input fits; the result is always a
+	// rune-aligned prefix of the input.
+	tests := []struct {
+		name     string
+		orig     string
+		maxBytes int
+		wantLen  int
+	}{
+		{
+			name:     "ascii fills budget",
+			orig:     strings.Repeat("a", 10),
+			maxBytes: 4,
+			wantLen:  4,
+		},
+		{
+			name:     "cyrillic fits whole runes",
+			orig:     strings.Repeat("ф", 10),
+			maxBytes: 5,
+			wantLen:  4,
+		},
+		{
+			name:     "emoji never split",
+			orig:     strings.Repeat("📷", 10),
+			maxBytes: 6,
+			wantLen:  4,
+		},
+		{
+			name:     "rune larger than budget yields empty",
+			orig:     "📷",
+			maxBytes: 3,
+			wantLen:  0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := truncateOrigBytes(tt.orig, tt.maxBytes)
+			assert.Len(t, got, tt.wantLen)
+			assert.True(t, utf8.ValidString(got), "invalid UTF-8: %q", got)
+			assert.Equal(t, []rune(tt.orig)[:len([]rune(got))], []rune(got))
+		})
+	}
 }
