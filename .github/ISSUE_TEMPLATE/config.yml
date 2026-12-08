@@ -1,0 +1,12 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/evsamsonov/fotorefile/security/advisories/new
+    about: Report vulnerabilities privately. Do not open a public issue.
+  - name: Known limitations
+    url: https://github.com/evsamsonov/fotorefile/blob/master/docs/limitations.md
+    about: Check documented limitations before filing a bug.
+  - name: Recovery and migration guide
+    url: https://github.com/evsamsonov/fotorefile/blob/master/docs/recovery.md
+    about: Database rebuilds, interrupted runs, locks, and migration recovery.
