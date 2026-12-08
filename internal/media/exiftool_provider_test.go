@@ -111,3 +111,56 @@ func TestExiftoolProvider_Extract_NoDateTags(t *testing.T) {
 	assert.NoError(t, err)
 	assert.False(t, ok, "metadata = %+v", got)
 }
+
+func TestParseExiftoolDate_Offset(t *testing.T) {
+	plus3 := time.FixedZone("UTC+3", 3*60*60)
+	minus5 := time.FixedZone("UTC-5", -5*60*60)
+
+	tests := []struct {
+		name       string
+		raw        string
+		want       time.Time
+		wantOffset bool
+		wantOK     bool
+	}{
+		{
+			name:       "explicit positive offset",
+			raw:        "2019:04:12 22:30:00+03:00",
+			want:       time.Date(2019, 4, 12, 22, 30, 0, 0, plus3),
+			wantOffset: true,
+			wantOK:     true,
+		},
+		{
+			name:       "explicit negative offset",
+			raw:        "2019:04:12 22:30:00-05:00",
+			want:       time.Date(2019, 4, 12, 22, 30, 0, 0, minus5),
+			wantOffset: true,
+			wantOK:     true,
+		},
+		{
+			name:       "no offset",
+			raw:        "2019:04:12 14:30:59",
+			want:       time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC),
+			wantOffset: false,
+			wantOK:     true,
+		},
+		{
+			name:       "invalid value",
+			raw:        "not a date",
+			want:       time.Time{},
+			wantOffset: false,
+			wantOK:     false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, hasOffset, ok := parseExiftoolDate(tt.raw)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.wantOffset, hasOffset)
+			if tt.wantOK {
+				assert.True(t, got.Equal(tt.want), "parseExiftoolDate(%q) = %v, want %v", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
