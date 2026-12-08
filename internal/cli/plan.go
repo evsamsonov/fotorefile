@@ -116,6 +116,8 @@ func (a *app) newPlanCmd() *cobra.Command {
 
 	cmd.AddCommand(a.newPlanShowCmd())
 	cmd.AddCommand(a.newPlanExportCmd())
+	cmd.AddCommand(a.newPlanListCmd())
+	cmd.AddCommand(a.newPlanRmCmd())
 	return cmd
 }
 
