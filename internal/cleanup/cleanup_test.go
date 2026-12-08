@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/evsamsonov/fotorefile/internal/hash"
 	"github.com/evsamsonov/fotorefile/internal/storage"
 )
 
@@ -136,6 +137,51 @@ func (f *fixture) addAppliedPlanWithCanonical(t *testing.T, canonicalPath string
 		},
 	})
 	markPlanApplied(t, f.db, plan.ID)
+}
+
+// addCandidateWithCanonical records another file with the canonical content
+// and an applied plan that skips it, so two candidates resolve the same
+// canonical copy.
+func (f *fixture) addCandidateWithCanonical(t *testing.T, relPath string) string {
+	t.Helper()
+
+	path := filepath.Join(f.srcRoot, filepath.FromSlash(relPath))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(fixtureContent), 0o644))
+
+	srcID := f.plan.SourceIDs[0]
+	require.NoError(t, f.db.UpsertFiles(f.ctx, []storage.FileRecord{
+		fileRecord(srcID, relPath, f.hash, time.Now()),
+	}))
+	ids := fileIDsByRelPath(t, f.db, srcID)
+
+	canonSrc := filepath.Join(f.srcRoot, "DCIM", "IMG_20190412_143059.jpg")
+	plan := createPlan(t, f.db, storage.CreatePlanInput{
+		Mode:           "copy",
+		TargetRoot:     f.target,
+		LayoutTpl:      "year-month",
+		NameTpl:        "datetime-orig",
+		DupPolicy:      "keep-in-place",
+		UnsortedPolicy: "unsorted-dir",
+		SourceIDs:      f.plan.SourceIDs,
+		Ops: []storage.CreateOpInput{
+			{
+				FileID:   ids["DCIM/IMG_20190412_143059.jpg"],
+				SrcPath:  canonSrc,
+				DstPath:  f.canonicalPath,
+				Op:       "copy",
+				Category: "dated",
+			},
+			{
+				FileID:   ids[relPath],
+				SrcPath:  path,
+				Op:       "skip_dup",
+				Category: "skip_dup",
+			},
+		},
+	})
+	markPlanApplied(t, f.db, plan.ID)
+	return path
 }
 
 func fileRecord(sourceID int64, relPath, hash string, now time.Time) storage.FileRecord {
@@ -622,4 +668,103 @@ func TestBuildReport_CandidateNotRegular_MarksChanged(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())
 	assert.Zero(t, countJournal(t, f.db))
+}
+
+func TestBuildReport_HashesSharedCanonicalOnce(t *testing.T) {
+	f := newFixture(t, true)
+	f.addCandidateWithCanonical(t, "backup2/IMG_20190412_143059.jpg")
+
+	cache := newCanonicalHashCache()
+	report, err := NewBuilder(f.db).buildReport(f.ctx, cache)
+	require.NoError(t, err)
+
+	require.Len(t, report.Candidates, 2)
+	assert.Equal(t, 2, report.ReadyCount())
+	assert.Equal(t, 1, cache.misses, "shared canonical must be hashed only once")
+	assert.Equal(t, 1, cache.hits)
+}
+
+func TestCanonicalHashCache_InvalidatesChangedCanonical(t *testing.T) {
+	first := []byte("aaaa")
+	cases := []struct {
+		name        string
+		mutate      func(t *testing.T, path string, before os.FileInfo)
+		wantContent []byte
+	}{
+		{
+			name: "content and size change",
+			mutate: func(t *testing.T, path string, _ os.FileInfo) {
+				require.NoError(t, os.WriteFile(path, []byte("bbbbbbbb"), 0o644))
+			},
+			wantContent: []byte("bbbbbbbb"),
+		},
+		{
+			name: "mtime change only",
+			mutate: func(t *testing.T, path string, before os.FileInfo) {
+				ts := before.ModTime().Add(2 * time.Second)
+				require.NoError(t, os.Chtimes(path, ts, ts))
+			},
+			wantContent: first,
+		},
+		{
+			name: "replaced file with same size and mtime",
+			mutate: func(t *testing.T, path string, before os.FileInfo) {
+				require.NoError(t, os.Remove(path))
+				require.NoError(t, os.WriteFile(path, []byte("bbbb"), 0o644))
+				require.NoError(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
+			},
+			wantContent: []byte("bbbb"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "canonical.jpg")
+			require.NoError(t, os.WriteFile(path, first, 0o644))
+
+			cache := newCanonicalHashCache()
+			before, err := os.Lstat(path)
+			require.NoError(t, err)
+			_, err = cache.hashFile(path, before)
+			require.NoError(t, err)
+
+			tc.mutate(t, path, before)
+
+			fresh, err := os.Lstat(path)
+			require.NoError(t, err)
+			got, err := cache.hashFile(path, fresh)
+			require.NoError(t, err)
+			assert.Equal(t, hashOf(tc.wantContent), got)
+			assert.Equal(t, 2, cache.misses, "changed canonical must be re-hashed")
+			assert.Zero(t, cache.hits)
+		})
+	}
+}
+
+// BenchmarkCanonicalHashCache contrasts re-validating a cached canonical
+// hash with re-reading the file for every candidate.
+func BenchmarkCanonicalHashCache(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "canonical.jpg")
+	require.NoError(b, os.WriteFile(path, make([]byte, 1<<20), 0o644))
+
+	b.Run("cached", func(b *testing.B) {
+		cache := newCanonicalHashCache()
+		for b.Loop() {
+			info, err := os.Lstat(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, err := cache.hashFile(path, info); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("uncached", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := hash.FullHash(path); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

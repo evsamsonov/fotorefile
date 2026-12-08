@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,6 +70,24 @@ type stubCleanupConfirmer struct {
 func (s *stubCleanupConfirmer) Confirm(readyCount int) (bool, error) {
 	s.promptedFor = readyCount
 	return s.result, s.err
+}
+
+// runCleanupCLIWithStdin drives the real command tree with a scripted stdin,
+// which exercises the non-TTY confirmation path.
+func runCleanupCLIWithStdin(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	a := &app{}
+	t.Cleanup(a.close)
+
+	root := a.newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetIn(strings.NewReader(stdin))
+	root.SetArgs(args)
+	err := root.Execute()
+	a.close()
+	return out.String(), err
 }
 
 type journalRow struct {
@@ -263,4 +283,104 @@ func TestCleanup_DeclineConfirmation_NoChanges(t *testing.T) {
 	db := openTestDB(t, dbPath)
 	defer func() { _ = db.Close() }()
 	assert.Empty(t, mustJournalRows(t, db, storage.JournalOpCleanupDelete))
+}
+
+func TestCleanup_DryRunWithCandidates_NoChanges(t *testing.T) {
+	dbPath, srcRoot, target := setupCleanupFixture(t)
+
+	before := mustBuildCleanupReport(t, dbPath)
+	require.Len(t, before.Candidates, 1)
+	cand := before.Candidates[0]
+	require.True(t, cand.Ready())
+
+	srcBefore := snapshotTree(t, srcRoot)
+	targetBefore := snapshotTree(t, target)
+
+	out, err := runCleanupCLIWithStdin(t, "", "--db", dbPath, "cleanup", "--dry-run")
+	require.NoError(t, err, out)
+	assertContains(t, out,
+		"Cleanup candidates: 1", "ready to delete: 1",
+		"Dry run: no files were deleted.",
+	)
+	assert.NotContains(t, out, "Cleanup delete complete")
+
+	assert.FileExists(t, cand.SrcPath)
+	assert.Equal(t, srcBefore, snapshotTree(t, srcRoot))
+	assert.Equal(t, targetBefore, snapshotTree(t, target))
+
+	db := openTestDB(t, dbPath)
+	defer func() { _ = db.Close() }()
+	assert.Empty(t, mustJournalRows(t, db, storage.JournalOpCleanupDelete))
+}
+
+func TestCleanup_DryRunWithoutCandidates_Succeeds(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "db.sqlite")
+
+	out, err := runCleanupCLIWithStdin(t, "", "--db", dbPath, "cleanup", "--dry-run")
+	require.NoError(t, err, out)
+	assertContains(t, out, "Cleanup candidates: 0", "Dry run: no files were deleted.")
+}
+
+func TestCleanup_DryRun_DoesNotPrompt(t *testing.T) {
+	dbPath, _, _ := setupCleanupFixture(t)
+
+	confirmer := &stubCleanupConfirmer{err: errors.New("must not prompt")}
+
+	out, err := runCLIWithApp(t, &app{cleanupConfirm: confirmer}, "--db", dbPath, "cleanup", "--dry-run")
+	require.NoError(t, err, out)
+	assert.Zero(t, confirmer.promptedFor)
+	assertContains(t, out, "Dry run: no files were deleted.")
+}
+
+func TestCleanup_NonTTYDecline_NoChanges(t *testing.T) {
+	dbPath, srcRoot, target := setupCleanupFixture(t)
+
+	before := mustBuildCleanupReport(t, dbPath)
+	require.Len(t, before.Candidates, 1)
+	cand := before.Candidates[0]
+
+	srcBefore := snapshotTree(t, srcRoot)
+	targetBefore := snapshotTree(t, target)
+
+	out, err := runCleanupCLIWithStdin(t, "n\n", "--db", dbPath, "cleanup")
+	require.NoError(t, err, out)
+	assertContains(t, out, "Delete 1 file(s)?", "Cleanup cancelled; no files were deleted.")
+	assert.NotContains(t, out, "Cleanup delete complete")
+
+	assert.FileExists(t, cand.SrcPath)
+	assert.Equal(t, srcBefore, snapshotTree(t, srcRoot))
+	assert.Equal(t, targetBefore, snapshotTree(t, target))
+
+	db := openTestDB(t, dbPath)
+	defer func() { _ = db.Close() }()
+	assert.Empty(t, mustJournalRows(t, db, storage.JournalOpCleanupDelete))
+}
+
+func TestCleanup_NonTTYConfirm_Deletes(t *testing.T) {
+	dbPath, _, _ := setupCleanupFixture(t)
+
+	before := mustBuildCleanupReport(t, dbPath)
+	require.Len(t, before.Candidates, 1)
+	cand := before.Candidates[0]
+
+	out, err := runCleanupCLIWithStdin(t, "yes\n", "--db", dbPath, "cleanup")
+	require.NoError(t, err, out)
+	assertContains(t, out, "deleted: 1")
+
+	assert.NoFileExists(t, cand.SrcPath)
+	assert.FileExists(t, cand.CanonicalPath)
+}
+
+func TestCleanup_NonTTYEOF_CancelsSafely(t *testing.T) {
+	dbPath, _, _ := setupCleanupFixture(t)
+
+	before := mustBuildCleanupReport(t, dbPath)
+	require.Len(t, before.Candidates, 1)
+	cand := before.Candidates[0]
+
+	out, err := runCleanupCLIWithStdin(t, "", "--db", dbPath, "cleanup")
+	require.NoError(t, err, out)
+	assertContains(t, out, "Cleanup cancelled; no files were deleted.")
+
+	assert.FileExists(t, cand.SrcPath)
 }

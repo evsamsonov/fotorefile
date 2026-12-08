@@ -17,7 +17,7 @@ func renameNoReplace(oldpath, newpath string) error {
 		return fmt.Errorf("stat destination %q: %w", newpath, err)
 	}
 	if err := os.Rename(oldpath, newpath); err != nil {
-		return fmt.Errorf("rename %q → %q: %w", oldpath, newpath, err)
+		return wrapRenameError(oldpath, newpath, err)
 	}
 	return nil
 }
