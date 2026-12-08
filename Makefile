@@ -6,6 +6,7 @@ help:
 
 pre-push: lint test ## Run golang lint and test
 
+# Keep golangci-lint in sync with .github/workflows/lint.yml (image tag is v2.15 for release v2.15.0).
 lint: ## Run golang lint using docker
 	go mod download
 	docker run --rm \
