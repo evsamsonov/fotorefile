@@ -44,10 +44,14 @@ var dateTagPriority = []dateTag{
 // exiftoolDateLayouts are the datetime formats exiftool emits by default
 // (i.e. without a "-d" override) for the tags in dateTagPriority:
 // "YYYY:MM:DD HH:MM:SS", optionally with a trailing UTC offset when the
-// source metadata records one.
-var exiftoolDateLayouts = []string{
-	"2006:01:02 15:04:05Z07:00",
-	"2006:01:02 15:04:05",
+// source metadata records one. hasOffset marks which layout proves the
+// value carried such an offset.
+var exiftoolDateLayouts = []struct {
+	layout    string
+	hasOffset bool
+}{
+	{layout: "2006:01:02 15:04:05Z07:00", hasOffset: true},
+	{layout: "2006:01:02 15:04:05"},
 }
 
 // exiftoolProvider is a Provider backed by a fixed-size pool of exiftool
@@ -186,44 +190,56 @@ func metadataFromFields(fm exiftool.FileMetadata) (Metadata, bool, error) {
 			continue
 		}
 
-		takenAt, ok := parseExiftoolDate(raw)
+		takenAt, hasOffset, ok := parseExiftoolDate(raw)
 		if !ok {
 			continue
 		}
 
-		return applySubSecond(fm, tag, takenAt), true, nil
+		return applySubSecond(fm, tag, takenAt, hasOffset), true, nil
 	}
 	return Metadata{}, false, nil
 }
 
-func applySubSecond(fm exiftool.FileMetadata, tag dateTag, takenAt time.Time) Metadata {
+func applySubSecond(fm exiftool.FileMetadata, tag dateTag, takenAt time.Time, hasOffset bool) Metadata {
 	if tag.subSec == "" {
-		return Metadata{TakenAt: takenAt}
+		return Metadata{
+			TakenAt:   takenAt,
+			HasOffset: hasOffset,
+		}
 	}
 
 	raw, err := fm.GetString(tag.subSec)
 	if err != nil || raw == "" {
-		return Metadata{TakenAt: takenAt}
+		return Metadata{
+			TakenAt:   takenAt,
+			HasOffset: hasOffset,
+		}
 	}
 
 	d, ok := parseSubSecond(raw)
 	if !ok {
-		return Metadata{TakenAt: takenAt}
+		return Metadata{
+			TakenAt:   takenAt,
+			HasOffset: hasOffset,
+		}
 	}
 
 	return Metadata{
 		TakenAt:      takenAt.Add(d),
 		HasSubSecond: true,
+		HasOffset:    hasOffset,
 	}
 }
 
-func parseExiftoolDate(raw string) (time.Time, bool) {
-	for _, layout := range exiftoolDateLayouts {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t, true
+// parseExiftoolDate parses one raw tag value and reports whether it carried
+// an explicit UTC offset.
+func parseExiftoolDate(raw string) (t time.Time, hasOffset bool, ok bool) {
+	for _, l := range exiftoolDateLayouts {
+		if parsed, err := time.Parse(l.layout, raw); err == nil {
+			return parsed, l.hasOffset, true
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, false, false
 }
 
 // parseSubSecond turns an EXIF SubSecTime-style value (decimal digits

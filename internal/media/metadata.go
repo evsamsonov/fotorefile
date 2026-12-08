@@ -16,6 +16,11 @@ type Metadata struct {
 	// underlying tag has no sub-second resolution (e.g. classic
 	// QuickTime "mvhd" dates).
 	HasSubSecond bool
+	// HasOffset reports whether the source value carried an explicit UTC
+	// offset. Video dates without one are instants and use the machine-local
+	// wall clock; a recorded offset already identifies the intended local
+	// components.
+	HasOffset bool
 }
 
 // Provider extracts capture-date Metadata for a single media file.

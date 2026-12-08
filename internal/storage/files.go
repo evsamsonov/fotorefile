@@ -77,7 +77,10 @@ ON CONFLICT(source_id, rel_path) DO UPDATE SET
 		if r.Reliable {
 			reliable = 1
 		}
-		// Store mtime and taken_at as UTC RFC3339Nano for stable cross-source comparison.
+		// Store mtime and taken_at as UTC RFC3339Nano for stable cross-source
+		// comparison. taken_at is a naive wall-clock value: the trailing "Z"
+		// only provides a uniform container for sorting, not a claim that the
+		// recorded instant is UTC.
 		_, err := stmt.ExecContext(ctx, map[string]any{
 			"source_id":       r.SourceID,
 			"rel_path":        r.RelPath,
