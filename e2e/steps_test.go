@@ -421,7 +421,10 @@ func (w *world) runWithStdin(stdin string, args ...string) error {
 		}
 		env = envWithoutExiftool(env, emptyBin)
 	}
-	cmd.Env = env
+	// Wall-clock dates (mtime, video without an offset) render in the process
+	// timezone. Fixtures set mtimes in UTC, so pin the child process to UTC to
+	// keep expectations independent of the machine running the suite.
+	cmd.Env = append(envWithoutTZ(env), "TZ=UTC")
 	out, err := cmd.CombinedOutput()
 	w.stdout = string(out)
 	w.ran = true
@@ -510,6 +513,17 @@ func containsFlag(args []string, flag string) bool {
 		}
 	}
 	return false
+}
+
+func envWithoutTZ(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, e := range env {
+		if strings.HasPrefix(e, "TZ=") {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // envWithoutExiftool replaces PATH entirely with emptyBin so LookPath("exiftool")

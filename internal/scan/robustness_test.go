@@ -25,7 +25,7 @@ type panicProvider struct {
 	panicOn string
 }
 
-func (p panicProvider) Extract(ctx context.Context, path string) (media.Metadata, bool, error) {
+func (p panicProvider) Extract(_ context.Context, path string) (media.Metadata, bool, error) {
 	if filepath.Base(path) == p.panicOn {
 		panic("synthetic parser panic")
 	}

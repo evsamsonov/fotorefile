@@ -62,6 +62,7 @@ func TestApply_CancelledContextLeavesPlanPending(t *testing.T) {
 	root := a.newRootCmd()
 	root.SetArgs([]string{"--db", dbPath, "apply"})
 	err = root.ExecuteContext(ctx)
+	a.close()
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 

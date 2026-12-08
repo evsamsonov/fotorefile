@@ -111,6 +111,9 @@ func (c *canonicalHashCache) hashFile(path string, info os.FileInfo) (string, er
 	}
 
 	h, err := hash.FullHash(path)
+	if err != nil {
+		err = fmt.Errorf("hash canonical copy %q: %w", path, err)
+	}
 	if c != nil {
 		c.entries[path] = canonicalHashEntry{info: info, hash: h, err: err}
 		c.misses++
