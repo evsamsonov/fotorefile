@@ -50,6 +50,17 @@ type Plan struct {
 	CollisionsResolved int
 }
 
+// PlanSummary is one row of `plan list`: plan parameters plus the number of
+// operations, without the per-plan template and source details.
+type PlanSummary struct {
+	ID         int64
+	CreatedAt  time.Time
+	Mode       string
+	TargetRoot string
+	Status     string
+	Ops        int
+}
+
 type Operation struct {
 	ID       int64
 	PlanID   int64
@@ -203,6 +214,72 @@ FROM plans WHERE id = ?`, id).Scan(
 	return p, nil
 }
 
+// ListPlans returns every saved plan, newest first so `plan list` puts the
+// plan a user is most likely to target at the top.
+func (db *DB) ListPlans(ctx context.Context) ([]PlanSummary, error) {
+	rows, err := db.QueryContext(ctx, `
+SELECT p.id, p.created_at, p.mode, p.target_root, p.status,
+       (SELECT COUNT(*) FROM operations o WHERE o.plan_id = p.id)
+FROM plans p
+ORDER BY p.id DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list plans: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []PlanSummary
+	for rows.Next() {
+		var (
+			p         PlanSummary
+			createdAt string
+		)
+		if err := rows.Scan(
+			&p.ID, &createdAt, &p.Mode, &p.TargetRoot, &p.Status, &p.Ops,
+		); err != nil {
+			return nil, fmt.Errorf("scan plan row: %w", err)
+		}
+		p.CreatedAt, err = parsePlanTime(createdAt)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate rows: %w", err)
+	}
+	return out, nil
+}
+
+// DeletePlan removes a plan and its operations. Operations cascade from the
+// plan row; journal.plan_id is ON DELETE SET NULL, so execution history stays
+// without pointing at a plan that no longer exists. Files on disk are not
+// touched.
+func (db *DB) DeletePlan(ctx context.Context, id int64) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete plan: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete plan %d: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("plan %d rows affected: %w", id, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: id %d", ErrPlanNotFound, id)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete plan: %w", err)
+	}
+	return nil
+}
+
+// LatestPlan returns the plan with the highest id.
 func (db *DB) LatestPlan(ctx context.Context) (Plan, error) {
 	var id int64
 	err := db.QueryRowContext(ctx, `SELECT id FROM plans ORDER BY id DESC LIMIT 1`).Scan(&id)
