@@ -319,3 +319,21 @@ Expected:
 - removing a nonexistent id fails with a clear error and changes nothing;
 - `--version` prints version, commit, and date;
 - `--verbose` adds debug logs without changing the result.
+
+## v0.1.0 verification log
+
+Recorded before the first public tag on 2026-12-08 (macOS, arm64):
+
+| Check | Environment | Result |
+| --- | --- | --- |
+| `apply` copy onto HFS+ | 64 MiB HFS+ disk image | Pass: both files copied and hashed |
+| `apply` copy onto exFAT | 64 MiB exFAT disk image | Expected refusal: `destination filesystem does not support exclusive (no-replace) rename (e.g. exFAT/FAT)`; no destination file published, source unchanged |
+| `@small-disk` apply out-of-space | 1 MiB FAT32 disk image, `E2E_SMALL_DISK` | Pass: plan succeeds, apply reports `no space left on device`, source unchanged |
+| `cleanup --dry-run` without a TTY | Piped stdout | Pass: report printed, nothing deleted, exit 0 |
+| Interrupted `apply` resume | Unit test with cancelled context | Pass: plan stays `pending`, rescan/apply resumes |
+| Database permissions | New database in a new directory | Pass: database `0600`, directory `0700` |
+
+Not executed in this environment and still required before the tag: a physical
+exFAT USB stick, a network share (NFS/SMB), a video larger than 4 GB, and HEIC
+metadata extraction without exiftool. Run those items on the release machine and
+record the results with the release notes.

@@ -63,6 +63,9 @@ First public release.
 
 ### Changed
 
+- The exiftool integration uses the MIT-licensed `ncruces/go-exiftool` client
+  with a 30-second per-file timeout; a hung exiftool process is killed and
+  restarted so one broken file cannot stall a scan.
 - Copies preserve the source file mode and modification time. Extended
   attributes, ownership, and birth time are not preserved.
 - `cleanup` caches the canonical copy hash per run and re-checks size, mtime, and

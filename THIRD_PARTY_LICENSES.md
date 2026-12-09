@@ -4,7 +4,7 @@
 and [NOTICE](NOTICE). This file lists the third-party Go modules that are
 compiled into the `fotorefile` binary or are required by its runtime.
 
-Generated on 2026-12-08 with:
+Generated on 2026-12-09 with:
 
 ```bash
 go run github.com/google/go-licenses@latest report ./cmd/fotorefile
@@ -14,17 +14,15 @@ The command reports packages reachable from `./cmd/fotorefile`. Test-only
 dependencies such as `github.com/stretchr/testify` and
 `github.com/cucumber/godog` are not part of the binary and are not listed.
 
-`go-licenses` could not classify `modernc.org/mathutil`, and
-`github.com/gofrs/flock` is required for database locking but is not reachable
-from the command in this snapshot. Both were added manually from their module
-`LICENSE` files. The license for `modernc.org/libc` was corrected from the
-tool's output to BSD-3-Clause after checking its `LICENSE` file.
+`go-licenses` could not classify `modernc.org/mathutil`, so it was added
+manually from its module `LICENSE` (BSD-3-Clause). The license for
+`modernc.org/libc` was corrected from the tool's output to BSD-3-Clause after
+checking its `LICENSE` file.
 
 | Module | License | License text |
 | --- | --- | --- |
 | `github.com/atotto/clipboard` | BSD-3-Clause | https://github.com/atotto/clipboard/blob/v0.1.4/LICENSE |
 | `github.com/aymanbagabas/go-osc52/v2` | MIT | https://github.com/aymanbagabas/go-osc52/blob/v2.0.1/LICENSE |
-| `github.com/barasher/go-exiftool` | GPL-3.0 | https://github.com/barasher/go-exiftool/blob/v1.10.0/LICENSE |
 | `github.com/catppuccin/go` | MIT | https://github.com/catppuccin/go/blob/v0.3.0/LICENSE |
 | `github.com/charmbracelet/bubbles` | MIT | https://github.com/charmbracelet/bubbles/blob/23b8fd6302d7/LICENSE |
 | `github.com/charmbracelet/bubbletea` | MIT | https://github.com/charmbracelet/bubbletea/blob/v1.3.6/LICENSE |
@@ -51,6 +49,7 @@ tool's output to BSD-3-Clause after checking its `LICENSE` file.
 | `github.com/muesli/ansi` | MIT | https://github.com/muesli/ansi/blob/276c6243b2f6/LICENSE |
 | `github.com/muesli/cancelreader` | MIT | https://github.com/muesli/cancelreader/blob/v0.2.2/LICENSE |
 | `github.com/muesli/termenv` | MIT | https://github.com/muesli/termenv/blob/v0.16.0/LICENSE |
+| `github.com/ncruces/go-exiftool` | MIT | https://github.com/ncruces/go-exiftool/blob/v0.4.2/LICENSE |
 | `github.com/ncruces/go-strftime` | MIT | https://github.com/ncruces/go-strftime/blob/v1.0.0/LICENSE |
 | `github.com/remyoudompheng/bigfft` | BSD-3-Clause | https://github.com/remyoudompheng/bigfft/blob/24d4a6f8daec/LICENSE |
 | `github.com/rivo/uniseg` | MIT | https://github.com/rivo/uniseg/blob/v0.4.7/LICENSE.txt |
@@ -60,6 +59,7 @@ tool's output to BSD-3-Clause after checking its `LICENSE` file.
 | `golang.org/x/net/context` | BSD-3-Clause | https://cs.opensource.google/go/x/net/+/bcab6841:LICENSE |
 | `golang.org/x/sync/errgroup` | BSD-3-Clause | https://cs.opensource.google/go/x/sync/+/v0.21.0:LICENSE |
 | `golang.org/x/sys/unix` | BSD-3-Clause | https://cs.opensource.google/go/x/sys/+/v0.49.0:LICENSE |
+| `golang.org/x/text` | BSD-3-Clause | https://cs.opensource.google/go/x/text/+/v0.23.0:LICENSE |
 | `gopkg.in/yaml.v2` | Apache-2.0 | https://github.com/go-yaml/yaml/blob/v2.4.0/LICENSE |
 | `modernc.org/libc` | BSD-3-Clause | https://gitlab.com/cznic/libc/blob/v1.74.4/LICENSE |
 | `modernc.org/mathutil` | BSD-3-Clause | https://gitlab.com/cznic/mathutil/blob/v1.7.1/LICENSE |
@@ -68,9 +68,10 @@ tool's output to BSD-3-Clause after checking its `LICENSE` file.
 
 ## Notes
 
-- `github.com/barasher/go-exiftool` is GPL-3.0. It is a library dependency used
-  to talk to the optional external `exiftool` program.
-- The `modernc.org` modules and `golang.org/x/*` modules include additional
-  copyright notices inside their repositories; consult the linked license files.
-- This report covers Go modules, not the separate `exiftool` program. If you
-  install `exiftool`, its own license applies to that program.
+- All Go dependencies above are permissive (Apache-2.0, MIT, BSD-3-Clause).
+- The `modernc.org` and `golang.org/x/*` modules include additional copyright
+  notices inside their repositories; consult the linked license files.
+- This report covers Go modules only, not the separate `exiftool` program.
+  `fotorefile` invokes `exiftool` as an external process when it is installed;
+  that program's own license (Artistic License or GPL) applies to it separately
+  and does not change the license of `fotorefile`.

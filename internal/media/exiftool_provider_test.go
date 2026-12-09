@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	exiftool "github.com/ncruces/go-exiftool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,6 +96,42 @@ func TestExiftoolProvider_Extract_ContextCanceled_DoesNotLeakWorker(t *testing.T
 	}
 }
 
+// TestExiftoolProvider_Extract_TimeoutRestartsWorker forces a hung exiftool,
+// then verifies the pool recreates the killed worker on the next extraction.
+func TestExiftoolProvider_Extract_TimeoutRestartsWorker(t *testing.T) {
+	requireExiftool(t)
+
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "fake-exiftool")
+	require.NoError(t, os.WriteFile(fake, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
+
+	oldExec := exiftool.Exec
+	oldTimeout := extractTimeout
+	exiftool.Exec = fake
+	extractTimeout = 100 * time.Millisecond
+	defer func() {
+		exiftool.Exec = oldExec
+		extractTimeout = oldTimeout
+	}()
+
+	provider, err := NewExiftoolProvider(1)
+	require.NoError(t, err)
+	defer func() {
+		assert.NoError(t, provider.Close())
+	}()
+
+	_, _, err = provider.Extract(context.Background(), testdataPath("media/with_exif.jpg"))
+	require.ErrorIs(t, err, errExtractionTimeout)
+
+	// The killed process must be replaced before the worker is used again.
+	exiftool.Exec = oldExec
+	extractTimeout = oldTimeout
+	got, ok, err := provider.Extract(context.Background(), testdataPath("media/with_exif.jpg"))
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, got.TakenAt.Equal(time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC)))
+}
+
 func TestExiftoolProvider_Extract_NoDateTags(t *testing.T) {
 	requireExiftool(t)
 
@@ -134,6 +171,13 @@ func TestParseExiftoolDate_Offset(t *testing.T) {
 			name:       "explicit negative offset",
 			raw:        "2019:04:12 22:30:00-05:00",
 			want:       time.Date(2019, 4, 12, 22, 30, 0, 0, minus5),
+			wantOffset: true,
+			wantOK:     true,
+		},
+		{
+			name:       "explicit UTC offset",
+			raw:        "2019:04:12 14:30:59Z",
+			want:       time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC),
 			wantOffset: true,
 			wantOK:     true,
 		},

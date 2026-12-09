@@ -11,10 +11,18 @@ import (
 	"strings"
 	"time"
 
-	exiftool "github.com/barasher/go-exiftool"
+	exiftool "github.com/ncruces/go-exiftool"
 )
 
 const exiftoolBinary = "exiftool"
+
+// extractTimeout bounds one metadata extraction. A hung exiftool process is
+// killed and replaced before the next file, so one broken file cannot stall
+// the whole scan. It is a var so tests can shorten it.
+var extractTimeout = 30 * time.Second
+
+// errExtractionTimeout marks a file whose exiftool process had to be killed.
+var errExtractionTimeout = errors.New("exiftool: extraction timed out")
 
 type dateTag struct {
 	date   string
@@ -44,23 +52,32 @@ var dateTagPriority = []dateTag{
 // exiftoolDateLayouts are the datetime formats exiftool emits by default
 // (i.e. without a "-d" override) for the tags in dateTagPriority:
 // "YYYY:MM:DD HH:MM:SS", optionally with a trailing UTC offset when the
-// source metadata records one. hasOffset marks which layout proves the
-// value carried such an offset.
-var exiftoolDateLayouts = []struct {
-	layout    string
-	hasOffset bool
-}{
-	{layout: "2006:01:02 15:04:05Z07:00", hasOffset: true},
-	{layout: "2006:01:02 15:04:05"},
+// source metadata records one.
+var exiftoolDateLayouts = []string{
+	"2006:01:02 15:04:05Z07:00",
+	"2006:01:02 15:04:05",
 }
 
 // exiftoolProvider is a Provider backed by a fixed-size pool of exiftool
-// processes running in "-stay_open" mode (via barasher/go-exiftool), so
-// extracting metadata from many files pays the cost of starting exiftool
-// once per pool worker rather than once per file.
+// processes running in "-stay_open" mode, so extracting metadata from many
+// files pays the cost of starting exiftool once per pool worker rather than
+// once per file.
 type exiftoolProvider struct {
-	pool chan *exiftool.Exiftool
+	pool chan *exiftoolClient
 	size int
+}
+
+// exiftoolClient owns one exiftool process. A client killed after a timeout
+// stays in the pool but is recreated before its next use.
+type exiftoolClient struct {
+	server *exiftool.Server
+	dead   bool
+}
+
+type extractResult struct {
+	meta Metadata
+	ok   bool
+	err  error
 }
 
 // DefaultExiftoolPoolSize is runtime.NumCPU(), never less than 1.
@@ -80,14 +97,14 @@ func NewExiftoolProvider(poolSize int) (Provider, error) {
 		poolSize = 1
 	}
 
-	pool := make(chan *exiftool.Exiftool, poolSize)
+	pool := make(chan *exiftoolClient, poolSize)
 	for started := 0; started < poolSize; started++ {
-		et, err := exiftool.NewExiftool()
+		client, err := newExiftoolClient()
 		if err != nil {
 			closeStarted(pool)
 			return nil, fmt.Errorf("start exiftool process %d/%d: %w", started+1, poolSize, err)
 		}
-		pool <- et
+		pool <- client
 	}
 
 	slog.Debug("Started exiftool process pool", slog.Int("size", poolSize))
@@ -97,72 +114,107 @@ func NewExiftoolProvider(poolSize int) (Provider, error) {
 	}, nil
 }
 
+func newExiftoolClient() (*exiftoolClient, error) {
+	server, err := exiftool.NewServer()
+	if err != nil {
+		return nil, fmt.Errorf("start exiftool: %w", err)
+	}
+	return &exiftoolClient{server: server}, nil
+}
+
 // closeStarted drains and closes every exiftool process already placed
 // on pool, used to roll back a partially started pool when
 // NewExiftoolProvider fails to start one of its workers.
-func closeStarted(pool chan *exiftool.Exiftool) {
+func closeStarted(pool chan *exiftoolClient) {
 	close(pool)
-	for et := range pool {
-		if err := et.Close(); err != nil {
+	for client := range pool {
+		if err := client.server.Close(); err != nil {
 			slog.Error("Failed to close exiftool process during startup rollback", slog.Any("error", err))
 		}
 	}
 }
 
-type extractResult struct {
-	meta Metadata
-	ok   bool
-	err  error
-}
-
 // Extract honors ctx both while waiting for a free pool worker and while
-// exiftool is answering: go-exiftool offers no way to abort an in-flight
-// ExtractMetadata (its Close takes the same lock), so the call is left
-// running in a goroutine that hands the worker back once exiftool
-// replies. A canceled Extract therefore returns immediately without
-// shrinking the pool.
+// exiftool is answering. A command that answers after ctx is canceled keeps
+// its worker until it finishes, so a killed process is never reused. A command
+// exceeding extractTimeout is killed and its worker is recreated on next use.
 func (p *exiftoolProvider) Extract(ctx context.Context, path string) (Metadata, bool, error) {
-	var et *exiftool.Exiftool
-	select {
-	case et = <-p.pool:
-	case <-ctx.Done():
-		return Metadata{}, false, fmt.Errorf("extract metadata: %w", ctx.Err())
+	client, err := p.acquire(ctx)
+	if err != nil {
+		return Metadata{}, false, err
 	}
 
 	done := make(chan extractResult, 1)
 	go func() {
-		meta, ok, err := extractWith(et, path)
-		// Not a defer in Extract: the worker is only reusable once
-		// exiftool answered, which may be after a canceled Extract
-		// already returned.
-		p.pool <- et
-		done <- extractResult{
-			meta: meta,
-			ok:   ok,
-			err:  err,
-		}
+		meta, ok, err := extractWith(client.server, path)
+		done <- extractResult{meta: meta, ok: ok, err: err}
 	}()
+
+	timeout := time.NewTimer(extractTimeout)
+	defer timeout.Stop()
 
 	select {
 	case r := <-done:
+		p.pool <- client
 		return r.meta, r.ok, r.err
 	case <-ctx.Done():
+		// Do not kill a healthy process because the caller stopped waiting:
+		// return the worker once exiftool answers, as before.
+		go func() {
+			<-done
+			p.pool <- client
+		}()
 		return Metadata{}, false, fmt.Errorf("extract metadata: %w", ctx.Err())
+	case <-timeout.C:
+		_ = client.server.Close()
+		<-done
+		client.dead = true
+		p.pool <- client
+		return Metadata{}, false, fmt.Errorf("%w after %s for %q", errExtractionTimeout, extractTimeout, path)
 	}
 }
 
-func extractWith(et *exiftool.Exiftool, path string) (Metadata, bool, error) {
-	results := et.ExtractMetadata(path)
-	if len(results) != 1 {
-		return Metadata{}, false, fmt.Errorf("exiftool: unexpected result count %d for %q", len(results), path)
+func (p *exiftoolProvider) acquire(ctx context.Context) (*exiftoolClient, error) {
+	select {
+	case client := <-p.pool:
+		if !client.dead {
+			return client, nil
+		}
+		server, err := exiftool.NewServer()
+		if err != nil {
+			client.dead = true
+			p.pool <- client
+			return nil, fmt.Errorf("restart exiftool: %w", err)
+		}
+		client.server = server
+		client.dead = false
+		return client, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("extract metadata: %w", ctx.Err())
+	}
+}
+
+func extractWith(server *exiftool.Server, path string) (Metadata, bool, error) {
+	args := make([]string, 0, len(dateTagPriority)*2+2)
+	args = append(args, "-s")
+	for _, tag := range dateTagPriority {
+		args = append(args, "-"+tag.date)
+		if tag.subSec != "" {
+			args = append(args, "-"+tag.subSec)
+		}
+	}
+	args = append(args, path)
+
+	out, err := server.Command(args...)
+	if err != nil {
+		return Metadata{}, false, fmt.Errorf("exiftool: extract metadata from %q: %w", path, err)
 	}
 
-	fm := results[0]
-	if fm.Err != nil {
-		return Metadata{}, false, fmt.Errorf("exiftool: extract metadata from %q: %w", path, fm.Err)
+	fields := make(map[string][]byte, len(dateTagPriority)*2)
+	if err := exiftool.Unmarshal(out, fields); err != nil {
+		return Metadata{}, false, fmt.Errorf("exiftool: parse metadata from %q: %w", path, err)
 	}
-
-	return metadataFromFields(fm)
+	return metadataFromFields(fields)
 }
 
 // Close stops every exiftool process in the pool, joining and returning
@@ -174,8 +226,8 @@ func extractWith(et *exiftool.Exiftool, path string) (Metadata, bool, error) {
 func (p *exiftoolProvider) Close() error {
 	var errs []error
 	for i := 0; i < p.size; i++ {
-		et := <-p.pool
-		if err := et.Close(); err != nil {
+		client := <-p.pool
+		if err := client.server.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -183,10 +235,10 @@ func (p *exiftoolProvider) Close() error {
 	return errors.Join(errs...)
 }
 
-func metadataFromFields(fm exiftool.FileMetadata) (Metadata, bool, error) {
+func metadataFromFields(fields map[string][]byte) (Metadata, bool, error) {
 	for _, tag := range dateTagPriority {
-		raw, err := fm.GetString(tag.date)
-		if err != nil || raw == "" {
+		raw := strings.TrimSpace(string(fields[tag.date]))
+		if raw == "" {
 			continue
 		}
 
@@ -195,48 +247,41 @@ func metadataFromFields(fm exiftool.FileMetadata) (Metadata, bool, error) {
 			continue
 		}
 
-		return applySubSecond(fm, tag, takenAt, hasOffset), true, nil
+		return applySubSecond(fields, tag, takenAt, hasOffset), true, nil
 	}
 	return Metadata{}, false, nil
 }
 
-func applySubSecond(fm exiftool.FileMetadata, tag dateTag, takenAt time.Time, hasOffset bool) Metadata {
+func applySubSecond(fields map[string][]byte, tag dateTag, takenAt time.Time, hasOffset bool) Metadata {
+	meta := Metadata{
+		TakenAt:   takenAt,
+		HasOffset: hasOffset,
+	}
 	if tag.subSec == "" {
-		return Metadata{
-			TakenAt:   takenAt,
-			HasOffset: hasOffset,
-		}
+		return meta
 	}
 
-	raw, err := fm.GetString(tag.subSec)
-	if err != nil || raw == "" {
-		return Metadata{
-			TakenAt:   takenAt,
-			HasOffset: hasOffset,
-		}
+	raw := strings.TrimSpace(string(fields[tag.subSec]))
+	if raw == "" {
+		return meta
 	}
 
 	d, ok := parseSubSecond(raw)
 	if !ok {
-		return Metadata{
-			TakenAt:   takenAt,
-			HasOffset: hasOffset,
-		}
+		return meta
 	}
-
-	return Metadata{
-		TakenAt:      takenAt.Add(d),
-		HasSubSecond: true,
-		HasOffset:    hasOffset,
-	}
+	meta.TakenAt = takenAt.Add(d)
+	meta.HasSubSecond = true
+	return meta
 }
 
-// parseExiftoolDate parses one raw tag value and reports whether it carried
-// an explicit UTC offset.
-func parseExiftoolDate(raw string) (t time.Time, hasOffset bool, ok bool) {
-	for _, l := range exiftoolDateLayouts {
-		if parsed, err := time.Parse(l.layout, raw); err == nil {
-			return parsed, l.hasOffset, true
+func parseExiftoolDate(raw string) (time.Time, bool, bool) {
+	for _, layout := range exiftoolDateLayouts {
+		if t, err := time.Parse(layout, raw); err == nil {
+			// Exiftool emits a trailing "Z" for UTC and a numeric offset
+			// otherwise. Naive dates contain only ':' separators.
+			hasOffset := strings.HasSuffix(raw, "Z") || strings.ContainsAny(raw, "+-")
+			return t, hasOffset, true
 		}
 	}
 	return time.Time{}, false, false
