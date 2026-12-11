@@ -8,15 +8,18 @@
 Output docs/demo.gif
 
 Set Shell "bash"
-Set FontSize 18
-Set Width 1500
-Set Height 900
-Set Padding 24
-Set TypingSpeed 35ms
+Set FontSize 16
+Set Width 1400
+Set Height 820
+Set Padding 20
+Set TypingSpeed 15ms
+Set Framerate 15
 Set Theme "Catppuccin Mocha"
-Set Prompt "❯ "
+Set CursorBlink false
 
 Hide
+Type 'PS1="$ "'
+Enter
 Type 'repo=$PWD'
 Enter
 Type 'demo=$(mktemp -d)'
@@ -41,32 +44,33 @@ Show
 
 Type '"$FOTO" --version'
 Enter
+Sleep 1500ms
+
+# stderr carries progress and structured logs; hide it to keep the demo readable.
+Type '"$FOTO" --db "$DB" scan "$demo/import" 2>/dev/null'
+Enter
+Sleep 1500ms
+
+Type '"$FOTO" --db "$DB" plan --source "$demo/import" --target "$demo/archive" --mode copy --layout year-month-day --name datetime-orig --dup-policy keep-in-place --unsorted-policy unsorted-dir --yes 2>/dev/null'
+Enter
 Sleep 1200ms
-
-Type '"$FOTO" --db "$DB" scan "$demo/import"'
-Enter
-Sleep 2s
-
-Type '"$FOTO" --db "$DB" plan --source "$demo/import" --target "$demo/archive" --mode copy --layout year-month-day --name datetime-orig --dup-policy keep-in-place --unsorted-policy unsorted-dir --yes'
-Enter
-Sleep 2s
 
 Type '"$FOTO" --db "$DB" plan list'
 Enter
-Sleep 1500ms
+Sleep 800ms
 
 Type '"$FOTO" --db "$DB" plan show 1'
 Enter
-Sleep 2s
+Sleep 1500ms
 
-Type '"$FOTO" --db "$DB" apply 1'
+Type '"$FOTO" --db "$DB" apply 1 2>/dev/null'
 Enter
-Sleep 2s
+Sleep 1200ms
 
 Type 'find "$demo/archive" -type f | sort'
 Enter
-Sleep 1500ms
+Sleep 800ms
 
 Type '"$FOTO" --db "$DB" cleanup --dry-run'
 Enter
-Sleep 2s
+Sleep 1500ms

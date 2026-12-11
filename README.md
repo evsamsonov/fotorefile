@@ -19,15 +19,16 @@ an archive you cannot restore from a backup.
 
 ## Demo
 
-A scripted terminal demo lives in [`docs/demo.tape`](docs/demo.tape). It creates
-a small synthetic tree, scans it, creates a plan, applies it, and shows
-`cleanup --dry-run`. Render it with [VHS](https://github.com/charmbracelet/vhs):
+![fotorefile demo](docs/demo.gif)
+
+The scripted terminal demo lives in [`docs/demo.tape`](docs/demo.tape). It
+creates a small synthetic tree, scans it, creates a plan, applies it, and shows
+`cleanup --dry-run`. Re-render it with
+[VHS](https://github.com/charmbracelet/vhs):
 
 ```bash
 vhs docs/demo.tape
 ```
-
-No rendered GIF is checked in; the command produces `docs/demo.gif` locally.
 
 ## Command pipeline
 
