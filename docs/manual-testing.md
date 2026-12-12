@@ -327,19 +327,22 @@ Expected:
 
 ## v0.1.0 verification log
 
-Recorded before the first public tag on 2026-12-08 (macOS, arm64):
+Recorded before the first public tag (macOS, arm64; 2026-12-08 and 2026-12-12):
 
 | Check | Environment | Result |
 | --- | --- | --- |
 | `apply` copy onto HFS+ | 64 MiB HFS+ disk image | Pass: both files copied and hashed |
 | `apply` copy onto exFAT | 64 MiB exFAT disk image | Expected refusal: `destination filesystem does not support exclusive (no-replace) rename (e.g. exFAT/FAT)`; no destination file published, source unchanged |
 | `apply` move and copy onto physical exFAT | macOS 27.2, arm64, 8.1 GB ExFAT USB stick, dev build `c349792` | Expected refusal for both modes: `... operation not supported`; sources unchanged, no `.fotorefile-tmp-*` left; a pre-existing destination with different content was not overwritten; macOS adds its own `._*` sidecar files on exFAT |
+| HEIC metadata without exiftool | macOS 27.2, arm64 | Expected fallback: warning about reduced coverage, the HEIC date comes from `mtime` and is marked unreliable, destination under `_unsorted/`; with exiftool the same file lands in `2019/2019-04/2019-04-12/2019-04-12_143059_IMG_0001.heic` |
+| Video larger than 4 GiB | 9.50 GiB 1080p30 H.264 on APFS | Pass: scan stored the full 64-bit size, copy succeeded, SHA-256 matched, `ffprobe` reports 7200 s, mode and mtime preserved, no temporary files |
+| Database and media target on an SMB share | macOS 27.2, arm64, Samba in Docker, `smbfs` mount | Pass (safe failure): a database on the share is rejected with exit 1 and no partial writes; a media target fails with `destination filesystem does not support exclusive (no-replace) rename`, sources and a pre-existing destination stay unchanged |
 | `@small-disk` apply out-of-space | 1 MiB FAT32 disk image, `E2E_SMALL_DISK` | Pass: plan succeeds, apply reports `no space left on device`, source unchanged |
 | `cleanup --dry-run` without a TTY | Piped stdout | Pass: report printed, nothing deleted, exit 0 |
 | Interrupted `apply` resume | Unit test with cancelled context | Pass: plan stays `pending`, rescan/apply resumes |
 | Database permissions | New database in a new directory | Pass: database `0600`, directory `0700` |
 
-Not executed in this environment and still required before the tag: a network
-share (NFS/SMB), a video larger than 4 GB, and HEIC metadata extraction without
-exiftool. Run those items on the release machine and record the results with the
-release notes.
+Not executed in this environment: NFS (SMB was verified above) and the
+small-filesystem failure case for a video larger than 4 GB (no FAT32/exFAT
+volume with a 4 GB limit was available). Run those on the release machine if
+they matter for the release notes.
