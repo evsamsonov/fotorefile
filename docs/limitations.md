@@ -135,7 +135,9 @@ The state database uses `flock` through a `<db>.lock` file for inter-process
 exclusion. `flock` is unreliable or unsupported on NFS, SMB, and some other
 network filesystems, even when the filesystem claims POSIX compatibility.
 
-- Keep the database on a local disk.
+- Keep the database on a local disk. If the database path is on a known
+  network filesystem, the tool refuses to start with a clear error instead of
+  opening SQLite or taking the lock.
 - Do not put it in a cloud-synced folder (iCloud Drive, Dropbox, etc.).
 - On POSIX, the database file is set to mode `0600` and the default
   `~/.fotorefile` directory is created with mode `0700`.

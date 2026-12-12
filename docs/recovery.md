@@ -17,10 +17,11 @@ The default database is `~/.fotorefile/db.sqlite`, overridden by `--db`:
 - saved plans and their operations,
 - the journal of applied operations and deletions.
 
-The database is locked with a sidecar `<db>.lock` file. On POSIX the database
-file is kept at mode `0600`; the default `~/.fotorefile` directory is created at
-mode `0700`. Backups contain the same paths and metadata, so treat them as
-private too.
+The database is locked with a sidecar `<db>.lock` file. A path on a known
+network filesystem is refused before the database is opened. On POSIX the
+database file is kept at mode `0600`; the default `~/.fotorefile` directory is
+created at mode `0700`. Backups contain the same paths and metadata, so treat
+them as private too.
 
 The database must be on a local disk. `flock` is unreliable on NFS, SMB, and
 cloud-synced folders; see [limitations.md](limitations.md#the-database-must-be-on-a-local-disk).

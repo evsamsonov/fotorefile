@@ -122,9 +122,12 @@ Then try two processes at once (for example two `scan` runs, or `scan` during
 
 Expected:
 
-- the database on a network share is **not supported**; `flock` behavior is
-  unreliable. You may see a database-in-use error, an I/O error, or apparently
-  working but unsafe locking;
+- the database on a network share is **not supported** and is refused before
+  SQLite is opened, for example:
+
+  ```text
+  database path "/Volumes/NetworkShare/foto.sqlite" is on a network filesystem (smbfs); the database must be on a local disk
+  ```
 - no silent corruption or partial write is acceptable;
 - the documented guidance is to keep the database on a local disk.
 

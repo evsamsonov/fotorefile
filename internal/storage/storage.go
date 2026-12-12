@@ -61,11 +61,18 @@ type DB struct {
 // A single pooled connection avoids SQLITE_BUSY (one writer) and keeps
 // per-connection PRAGMAs (foreign_keys, busy_timeout) applied.
 //
+// New refuses a path on a known network filesystem before anything is created:
+// SQLite and flock are unsafe there, and the failed open is not actionable.
+//
 // New takes an exclusive lock on "<path>.lock" before SQLite is opened: every
 // command may migrate, so a shared/read-only mode would still let two processes
 // apply one plan concurrently. The lock file stays on disk after Close; the
 // kernel drops the lock when the process dies.
 func New(path string) (*DB, error) {
+	if err := requireLocalFilesystem(path); err != nil {
+		return nil, err
+	}
+
 	if dir := filepath.Dir(path); dir != "." && dir != "" {
 		// Only directories created here get 0700; MkdirAll leaves an existing
 		// directory's mode alone.

@@ -204,11 +204,11 @@ Every command uses the shared SQLite database. The default is:
 ~/.fotorefile/db.sqlite
 ```
 
-The database is a **cache**, not a backup. Keep it on a **local disk**. The
-inter-process lock uses `flock` through a `<db>.lock` file; `flock` is
-unreliable on NFS, SMB, and cloud-synced folders. On POSIX, the database file is
-mode `0600` and the default `~/.fotorefile` directory is created with mode
-`0700`.
+The database is a **cache**, not a backup. Keep it on a **local disk**: a path
+on a known network filesystem is refused with a clear error. The inter-process
+lock uses `flock` through a `<db>.lock` file; `flock` is unreliable on NFS, SMB,
+and cloud-synced folders. On POSIX, the database file is mode `0600` and the
+default `~/.fotorefile` directory is created with mode `0700`.
 
 Every command takes an exclusive lock for the whole run, including read-only
 commands. If another process holds the lock, the command waits briefly and exits
