@@ -221,7 +221,7 @@ func copyFileContents(src string, dst *os.File) error {
 
 func ensureParent(dst string) error {
 	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // archive directories are meant to be browsable
 		return fmt.Errorf("mkdir %q: %w", dir, err)
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 )
@@ -72,7 +73,12 @@ func findBox(
 			if _, err := io.ReadFull(r, ext); err != nil {
 				return 0, 0, false, nil
 			}
-			size = int64(binary.BigEndian.Uint64(ext))
+			extSize := binary.BigEndian.Uint64(ext)
+			if extSize > math.MaxInt64 {
+				// A size above MaxInt64 cannot describe a real box.
+				return 0, 0, false, nil
+			}
+			size = int64(extSize)
 			headerSize = isoBoxHeaderSize + 8
 		}
 
@@ -123,6 +129,9 @@ func parseMVHDCreationTime(r io.ReadSeeker, start, end int64) (time.Time, bool, 
 		creationTime = uint64(binary.BigEndian.Uint32(buf))
 	}
 
+	if creationTime > math.MaxInt64 {
+		return time.Time{}, false, nil
+	}
 	unixSeconds := int64(creationTime) - macEpochToUnixOffset
 	return time.Unix(unixSeconds, 0).UTC(), true, nil
 }

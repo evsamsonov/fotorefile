@@ -440,7 +440,13 @@ func fileExt(relPath string) string {
 	return filepath.Ext(filepath.Base(relPath))
 }
 
+// hasUsableSubSecond reports whether the capture time carries sub-second
+// precision. An mtime has nanoseconds set by the filesystem, not by the camera,
+// so using them would make collision suffixes depend on the scanning machine.
 func hasUsableSubSecond(f File) bool {
+	if media.Source(f.TakenAtSource) == media.SourceMtime {
+		return false
+	}
 	return f.HasSubSecond || f.TakenAt.Nanosecond() != 0
 }
 

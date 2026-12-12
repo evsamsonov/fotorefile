@@ -709,9 +709,12 @@ func TestCanonicalHashCache_InvalidatesChangedCanonical(t *testing.T) {
 		{
 			name: "replaced file with same size and mtime",
 			mutate: func(t *testing.T, path string, before os.FileInfo) {
-				require.NoError(t, os.Remove(path))
-				require.NoError(t, os.WriteFile(path, []byte("bbbb"), 0o644))
-				require.NoError(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
+				// Build the replacement while the original still exists, so the
+				// new file cannot reuse its inode, then swap it in atomically.
+				replacement := path + ".new"
+				require.NoError(t, os.WriteFile(replacement, []byte("bbbb"), 0o644))
+				require.NoError(t, os.Chtimes(replacement, before.ModTime(), before.ModTime()))
+				require.NoError(t, os.Rename(replacement, path))
 			},
 			wantContent: []byte("bbbb"),
 		},
