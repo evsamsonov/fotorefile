@@ -297,13 +297,15 @@ GitHub Actions:
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `lint.yml` | push / PR | golangci-lint `v2.15.0` |
-| `test.yml` | push / PR | `go test -race` + coverage on Ubuntu and macOS (Codecov, soft-fail) |
-| `e2e.yml` | push / PR | godog e2e on Ubuntu and macOS, with and without exiftool |
-| `release.yml` | GitHub Release published | cross-compile Linux/macOS `amd64`/`arm64`, attach archives, `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`, and checksums |
+| `lint.yml` | push to `master` / PR | golangci-lint `v2.16.0` (including gosec) and `go mod tidy -diff` |
+| `test.yml` | push to `master` / PR | `go test -race` on Ubuntu and macOS with a coverage artifact, plus a build of every release target |
+| `e2e.yml` | push to `master` / PR | godog e2e on Ubuntu and macOS, with and without exiftool |
+| `govulncheck.yml` | PR / weekly / manual | pinned `govulncheck` over the full module graph |
+| `codeql.yml` | push to `master` / PR / weekly | CodeQL for Go; skipped while the repository is private |
+| `dco.yml` | PR | every commit must carry a matching `Signed-off-by` trailer |
+| `release.yml` | GitHub Release published / manual | GoReleaser builds Linux/macOS `amd64`/`arm64`, attaches archives with `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`, and `checksums.txt`; build provenance is attested on public repositories |
 
-Additional repository checks for v0.1.0: Dependabot for Go modules and Actions,
-CodeQL, `govulncheck`, and a DCO check on pull requests.
+Dependabot keeps Go modules and Actions up to date.
 
 ## Contributing
 

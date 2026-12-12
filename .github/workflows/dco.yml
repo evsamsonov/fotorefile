@@ -5,18 +5,40 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   dco:
     name: DCO
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      # Full history so every commit of the pull request is reachable.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
+          # Full history so the PR base and every PR commit are reachable,
+          # including pull requests from forks.
           fetch-depth: 0
+          persist-credentials: false
       - name: Check Signed-off-by
-        uses: christophebedard/dco-check@0.6.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          while IFS= read -r sha; do
+            [ -n "$sha" ] || continue
+            author_email=$(git show -s --format='%ae' "$sha")
+            signoffs=$(git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")
+            if [ -z "$signoffs" ]; then
+              echo "::error::$sha: missing Signed-off-by trailer"
+              failed=1
+            elif ! grep -Fiq "<${author_email}>" <<<"$signoffs"; then
+              echo "::error::$sha: Signed-off-by does not match author <${author_email}>"
+              failed=1
+            fi
+          done < <(git rev-list --no-merges "${BASE_SHA}..HEAD")
+          exit "$failed"

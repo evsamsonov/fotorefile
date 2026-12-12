@@ -12,6 +12,7 @@ linters:
     - gocognit
     - goconst
     - gocritic
+    - gosec
     - revive
     - nakedret
     - nestif
@@ -47,6 +48,7 @@ linters:
           - goconst
           - funlen
           - wrapcheck
+          - gosec
   settings:
     funlen:
       lines: 100
@@ -54,6 +56,12 @@ linters:
     goconst:
       min-len: 3
       min-occurrences: 3
+    gosec:
+      excludes:
+        # Paths in a file organizer are the domain, not a taint defect; CodeQL
+        # covers taint analysis once the repository is public.
+        - G304
+        - G703
 
 
 formatters:

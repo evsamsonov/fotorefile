@@ -2,30 +2,40 @@ name: e2e
 
 on:
   push:
+    branches: [master]
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   e2e:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        exiftool: [true, false]
+        include:
+          - { os: ubuntu-latest, exiftool: true }
+          - { os: ubuntu-latest, exiftool: false }
+          # The exiftool-present path is the same external binary on both
+          # systems; running it on macOS would only add a slow brew install.
+          - { os: macos-latest, exiftool: false }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Install exiftool (apt)
-        if: matrix.exiftool && startsWith(matrix.os, 'ubuntu')
+          cache-dependency-path: go.sum
+      - name: Install exiftool
+        if: matrix.exiftool
         run: sudo apt-get update && sudo apt-get install -y libimage-exiftool-perl
-      - name: Install exiftool (brew)
-        if: matrix.exiftool && startsWith(matrix.os, 'macos')
-        run: brew install exiftool
       - name: E2E with exiftool
         if: matrix.exiftool
         env:
