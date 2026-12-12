@@ -15,7 +15,6 @@
 - **Cleanup**: `cleanup --dry-run` — показать отчёт и выйти без подтверждения и удаления.
 - **Диагностика**: глобальный `--verbose`, права `0600` на файл БД, корректное усечение `{orig}` по байтам UTF-8.
 - **Тесты и CI**: e2e для `apply`/`cleanup`, нехватка места, lock, миграции, права файлов, Unicode; Dependabot, CodeQL, `govulncheck`; ручной чеклист релиза.
-- **BREAKING**: поведение дат меняется; существующую БД нужно пересканировать (база — кэш, схема не меняется).
 
 Не входит в изменение: GUI, JSON-вывод, undo, поддержка Windows, бенчмарки с порогами, CLA, регистрация товарного знака, перевод `openspec/` на английский, кодовый fallback для exFAT (только ручная проверка и понятная ошибка).
 
@@ -36,4 +35,4 @@
 - Код: `internal/media` (даты), `internal/scan` (panic recovery), `internal/storage` (lock, версия схемы, права файла), `internal/cli` (signal context, `plan list/rm`, `cleanup --dry-run`, `--verbose`), `internal/template` (UTF-8 truncation), `internal/cleanup` (dry-run, кэш канона).
 - Релиз: `.github/workflows/*`, release-артефакты и лицензии, README, `docs/`.
 - Тесты: unit + godog e2e для apply/cleanup и краевых случаев.
-- Пользователи: после обновления нужен повторный `scan`; Windows-бинарники больше не публикуются.
+- Пользователи: это первая публичная версия; Windows не поддерживается и не публикуется.

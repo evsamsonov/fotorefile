@@ -5,7 +5,7 @@
 - [x] 1.1 Добавить `LICENSE` (Apache-2.0) и `NOTICE` с copyright; проверить, что текст лицензии полный, а `NOTICE` содержит имя правообладателя
 - [x] 1.2 Добавить `CONTRIBUTING.md` (DCO, `make fix/lint/test/e2e`, требования к PR) и `CODE_OF_CONDUCT.md`; проверить, что GitHub Community Profile видит оба файла
 - [x] 1.3 Добавить `SECURITY.md` (как сообщать об уязвимостях, поддерживаемые версии) и шаблоны issue/PR; проверить, что шаблоны появляются в GitHub UI
-- [x] 1.4 Добавить `CHANGELOG.md` с секцией `v0.1.0`; проверить, что перечислены breaking-изменения дат и отсутствие Windows
+- [x] 1.4 Добавить `CHANGELOG.md` с секцией `v0.1.0` в формате Keep a Changelog; проверить, что перечислены возможности релиза и что секций про прошлые версии нет
 - [x] 1.5 Сгенерировать `THIRD_PARTY_LICENSES.md` через `go-licenses report ./cmd/fotorefile`; проверить, что runtime-зависимости включены, а `testify`/`godog` — нет
 - [x] 1.6 Добавить `testdata/README.md` с происхождением, лицензией и ожидаемыми датами фикстур; проверить, что файл ссылается на все три фикстуры
 - [x] 1.7 Обновить README: установка, License, таблица платформ (Windows — not supported), известные ограничения, пометка «`openspec/` на русском»; проверить, что команды из README выполняются
@@ -16,7 +16,7 @@
 
 - [x] 2.1 Добавить helper `wallClock` и unit-тесты для UTC+3/UTC−5, 00:30 и 23:30; проверить `go test ./internal/media`
 - [x] 2.2 Применить `wallClock` к mtime, видео и `IsPlausible`, не меняя EXIF и имя файла; проверить тестами, что `taken_at_source` и компоненты даты совпадают с локальным временем
-- [x] 2.3 Обновить комментарий/схему хранения (`taken_at` — naive wall-clock, `Z` — контейнер) и release notes о необходимости rescan; проверить `go test ./internal/storage ./internal/plan`
+- [x] 2.3 Обновить комментарий/схему хранения (`taken_at` — naive wall-clock, `Z` — контейнер); проверить `go test ./internal/storage ./internal/plan`
 - [x] 2.4 Проверить на сценарии: файл без EXIF с mtime 01:30 в UTC+3 попадает в папку текущего дня и имя содержит `013000`; проверить e2e или интеграционным тестом
 - [x] 2.5 Дополнить `docs/limitations.md` оговоркой про видео без offset; проверить, что текст совпадает с поведением теста
 
