@@ -65,7 +65,7 @@
 
 - [x] 9.1 Убрать Windows из `.github/workflows/release.yml`; проверить, что матрица содержит только linux/darwin × amd64/arm64
 - [ ] 9.2 Добавить в релиз `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md` и checksums, событие `published`; проверить состав ассетов на тестовом релизе
-- [ ] 9.3 Добавить Dependabot (gomod + actions), CodeQL и `govulncheck`; проверить, что workflows проходят на PR
+- [x] 9.3 Добавить Dependabot (gomod + actions), CodeQL и `govulncheck`; проверить, что workflows проходят на PR
 - [x] 9.4 Добавить CI-проверку DCO; проверить на PR без `Signed-off-by`, что проверка падает
 - [x] 9.5 Синхронизировать версию `golangci-lint` в README, Makefile и workflow; проверить, что `make lint` и CI используют одну версию
 - [x] 9.6 Описать в README обход macOS quarantine для неподписанного бинарника; проверить текст на релизном артефакте
