@@ -85,8 +85,12 @@ Use a spare USB stick; this erases it. On macOS:
 
 ```bash
 diskutil list
-diskutil eraseVolume ExFAT FOTOTEST /dev/diskN   # replace diskN
+diskutil eraseDisk ExFAT FOTOTEST MBR /dev/diskN   # replace diskN
 ```
+
+`eraseDisk` wipes the whole stick and writes a partition table; `MBR` keeps it
+readable on cameras and Windows. Confirm the disk is the external one with
+`diskutil info /dev/diskN` before erasing.
 
 Scan a small source and plan a `move` into the exFAT volume. Run `apply`.
 
@@ -328,12 +332,13 @@ Recorded before the first public tag on 2026-12-08 (macOS, arm64):
 | --- | --- | --- |
 | `apply` copy onto HFS+ | 64 MiB HFS+ disk image | Pass: both files copied and hashed |
 | `apply` copy onto exFAT | 64 MiB exFAT disk image | Expected refusal: `destination filesystem does not support exclusive (no-replace) rename (e.g. exFAT/FAT)`; no destination file published, source unchanged |
+| `apply` move and copy onto physical exFAT | macOS 27.2, arm64, 8.1 GB ExFAT USB stick, dev build `c349792` | Expected refusal for both modes: `... operation not supported`; sources unchanged, no `.fotorefile-tmp-*` left; a pre-existing destination with different content was not overwritten; macOS adds its own `._*` sidecar files on exFAT |
 | `@small-disk` apply out-of-space | 1 MiB FAT32 disk image, `E2E_SMALL_DISK` | Pass: plan succeeds, apply reports `no space left on device`, source unchanged |
 | `cleanup --dry-run` without a TTY | Piped stdout | Pass: report printed, nothing deleted, exit 0 |
 | Interrupted `apply` resume | Unit test with cancelled context | Pass: plan stays `pending`, rescan/apply resumes |
 | Database permissions | New database in a new directory | Pass: database `0600`, directory `0700` |
 
-Not executed in this environment and still required before the tag: a physical
-exFAT USB stick, a network share (NFS/SMB), a video larger than 4 GB, and HEIC
-metadata extraction without exiftool. Run those items on the release machine and
-record the results with the release notes.
+Not executed in this environment and still required before the tag: a network
+share (NFS/SMB), a video larger than 4 GB, and HEIC metadata extraction without
+exiftool. Run those items on the release machine and record the results with the
+release notes.
