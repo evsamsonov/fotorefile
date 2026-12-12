@@ -111,10 +111,20 @@ func TestRender(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Render(tt.tmpl, takenAt, "IMG_1234")
+			got := Render(tt.tmpl, takenAt, "IMG_1234", "")
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestRenderParent(t *testing.T) {
+	takenAt := time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC)
+
+	assert.Equal(t, "2019/2015-08-01", Render("{yyyy}/{parent}", takenAt, "IMG_1234", "2015-08-01"))
+	assert.Equal(t, "2015-08-01_IMG_1234", Render("{parent}_{orig}", takenAt, "IMG_1234", "2015-08-01"))
+	assert.Equal(t, "2019/", Render("{yyyy}/{parent}", takenAt, "IMG_1234", ""))
+	assert.Equal(t, "badname", Render(TokenParent, takenAt, "", `bad/name`))
+	assert.Len(t, Render(TokenParent, takenAt, "", strings.Repeat("a", MaxOrigBytes+50)), MaxOrigBytes)
 }
 
 func TestLowerExt(t *testing.T) {
@@ -212,6 +222,16 @@ func TestValidateOK(t *testing.T) {
 		{
 			name: "custom name",
 			tmpl: "{yyyy}{mm}{dd}_{orig}",
+			kind: KindName,
+		},
+		{
+			name: "path with parent",
+			tmpl: "{yyyy}/{parent}",
+			kind: KindPath,
+		},
+		{
+			name: "name with parent",
+			tmpl: "{parent}_{orig}",
 			kind: KindName,
 		},
 	}
@@ -319,6 +339,11 @@ func TestValidateError(t *testing.T) {
 			kind: KindPath,
 		},
 		{
+			name: "path with parent but no date token",
+			tmpl: "{parent}",
+			kind: KindPath,
+		},
+		{
 			name: "path constant",
 			tmpl: "photos",
 			kind: KindPath,
@@ -361,12 +386,12 @@ func TestValidateError(t *testing.T) {
 func TestSanitizeOrig(t *testing.T) {
 	takenAt := time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC)
 
-	got := Render(TokenOrig, takenAt, `bad/name:with*chars`)
+	got := Render(TokenOrig, takenAt, `bad/name:with*chars`, "")
 	assert.False(t, strings.ContainsAny(got, `/\:*?"<>|`), "sanitized orig still has forbidden chars: %q", got)
 	assert.Equal(t, "badnamewithchars", got)
 
 	long := strings.Repeat("a", MaxOrigBytes+50)
-	assert.Len(t, Render(TokenOrig, takenAt, long), MaxOrigBytes)
+	assert.Len(t, Render(TokenOrig, takenAt, long, ""), MaxOrigBytes)
 
 	tests := []struct {
 		name string
@@ -387,7 +412,7 @@ func TestSanitizeOrig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rendered := Render(TokenOrig, takenAt, tt.orig)
+			rendered := Render(TokenOrig, takenAt, tt.orig, "")
 			assert.True(t, utf8.ValidString(rendered), "invalid UTF-8: %q", rendered)
 			assert.LessOrEqual(t, len(rendered), MaxOrigBytes)
 		})

@@ -171,9 +171,19 @@ For an interactive plan, omit the flags and run `fotorefile plan`. The wizard
 asks for the same choices and shows a summary before saving.
 
 Use `--mode move` to move files instead of copying. In move mode, duplicates can
-be left in place or moved to `_duplicates/` inside the target. Files without a
-reliable date can go to `_unsorted/` (`--unsorted-policy unsorted-dir`) instead
-of being laid out by `mtime`.
+be left in place or moved to `_duplicates/` inside the target.
+
+Folder-layout and filename templates accept date tokens (`{yyyy}`, `{mm}`,
+`{dd}`, `{hhmmss}`, `{hh}`, `{min}`, `{ss}`), `{orig}` for the original
+basename, and `{parent}` for the file's immediate source folder (or the source
+root's name for files at the root). Layout templates must still contain a date
+token.
+
+Files whose capture date falls back to `mtime` are laid out by that date by
+default (`--unsorted-policy use-mtime-as-date`). `unsorted-dir` keeps them under
+`_unsorted/`, and `unsorted-parent` keeps them under
+`_unsorted/<source folder>/`; both preserve the original filename and never
+fabricate a date.
 
 Try the workflow on the synthetic fixtures:
 

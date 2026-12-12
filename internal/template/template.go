@@ -26,6 +26,7 @@ const (
 	TokenMin    = "{min}"
 	TokenSS     = "{ss}"
 	TokenOrig   = "{orig}"
+	TokenParent = "{parent}"
 )
 
 // Structure presets (folder layout).
@@ -82,6 +83,7 @@ var allTokens = []string{
 	TokenMin,
 	TokenSS,
 	TokenOrig,
+	TokenParent,
 }
 
 var dateTokens = []string{
@@ -94,9 +96,10 @@ var dateTokens = []string{
 	TokenSS,
 }
 
-// Render expands tmpl using takenAt and the original basename (without
-// extension). {orig} is sanitized and truncated to MaxOrigBytes.
-func Render(tmpl string, takenAt time.Time, originalBasenameWithoutExt string) string {
+// Render expands tmpl using takenAt, the original basename (without
+// extension), and the source parent folder. {orig} and {parent} are sanitized
+// and truncated to MaxOrigBytes.
+func Render(tmpl string, takenAt time.Time, originalBasenameWithoutExt, parent string) string {
 	orig := sanitizeOrig(originalBasenameWithoutExt)
 	replacer := strings.NewReplacer(
 		TokenYYYY, takenAt.Format("2006"),
@@ -107,8 +110,15 @@ func Render(tmpl string, takenAt time.Time, originalBasenameWithoutExt string) s
 		TokenMin, takenAt.Format("04"),
 		TokenSS, takenAt.Format("05"),
 		TokenOrig, orig,
+		TokenParent, SanitizeToken(parent),
 	)
 	return replacer.Replace(tmpl)
+}
+
+// SanitizeToken removes filesystem-forbidden runes and truncates s to
+// MaxOrigBytes. Use it for values interpolated from existing names or paths.
+func SanitizeToken(s string) string {
+	return truncateOrigBytes(s, MaxOrigBytes)
 }
 
 // LowerExt returns ext with a leading '.' and lower-case letters.

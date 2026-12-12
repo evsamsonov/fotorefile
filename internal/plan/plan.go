@@ -37,6 +37,7 @@ type UnsortedPolicy string
 
 const (
 	UnsortedDir      UnsortedPolicy = "unsorted-dir"
+	UnsortedParent   UnsortedPolicy = "unsorted-parent"
 	UnsortedUseMtime UnsortedPolicy = "use-mtime-as-date"
 )
 
@@ -79,10 +80,13 @@ type Options struct {
 // whether TakenAt carries a real sub-second component from metadata; when
 // false, TakenAt.Nanosecond() may still be used as a weak signal.
 type File struct {
-	ID            int64
-	SourceID      int64
-	AbsPath       string
-	RelPath       string
+	ID       int64
+	SourceID int64
+	AbsPath  string
+	RelPath  string
+	// Parent is the immediate source folder name, or the source root's
+	// basename for files at the root. Sanitized for filesystem use.
+	Parent        string
 	Size          int64
 	Kind          string
 	TakenAt       time.Time
@@ -302,7 +306,7 @@ func validateOptions(opts Options) error {
 		return fmt.Errorf("name template: %w", err)
 	}
 	switch opts.UnsortedPolicy {
-	case "", UnsortedDir, UnsortedUseMtime:
+	case "", UnsortedDir, UnsortedParent, UnsortedUseMtime:
 	default:
 		return fmt.Errorf("invalid unsorted policy %q", opts.UnsortedPolicy)
 	}

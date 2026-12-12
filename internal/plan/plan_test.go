@@ -159,6 +159,35 @@ func TestBuild_UnsortedDefault(t *testing.T) {
 	assert.Equal(t, 1, res.Stats.Unsorted)
 }
 
+func TestBuild_ParentToken(t *testing.T) {
+	taken := tAt(2019, 4, 12, 14, 30, 59, 0)
+	f := file(1, 1, "Camera Uploads/2015-08-01/IMG_1.jpg", "", taken, media.SourceEXIF, true)
+	f.Parent = "2015-08-01"
+	opts := baseOpts()
+	opts.LayoutTpl = "{yyyy}/{parent}"
+	opts.NameTpl = "{parent}_{orig}"
+
+	res, err := plan.Build([]plan.File{f}, opts)
+	require.NoError(t, err)
+
+	assert.Equal(t, filepath.Join("/archive", "2019", "2015-08-01", "2015-08-01_IMG_1.jpg"), res.Ops[0].DstPath)
+}
+
+func TestBuild_UnsortedParent(t *testing.T) {
+	mtime := tAt(2020, 6, 15, 10, 0, 0, 0)
+	f := file(1, 1, "cam/2015-08-01/shot.jpg", "", mtime, media.SourceMtime, false)
+	f.Parent = "2015-08-01"
+	opts := baseOpts()
+	opts.UnsortedPolicy = plan.UnsortedParent
+
+	res, err := plan.Build([]plan.File{f}, opts)
+	require.NoError(t, err)
+
+	op := res.Ops[0]
+	assert.Equal(t, plan.CategoryUnsorted, op.Category)
+	assert.Equal(t, filepath.Join("/archive", "_unsorted", "2015-08-01", "shot.jpg"), op.DstPath)
+}
+
 func TestBuild_UnsortedUseMtimeAsDate(t *testing.T) {
 	mtime := tAt(2020, 6, 15, 10, 0, 0, 0)
 	files := []plan.File{
