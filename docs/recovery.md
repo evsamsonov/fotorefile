@@ -53,24 +53,6 @@ A fresh database has no plans and no deletion journal. Keep the old file until
 you are sure you no longer need that history. Never copy a database while a
 `fotorefile` process is using it.
 
-## Upgrading from an older database
-
-`v0.1.0` changes the meaning of capture dates but does not change the schema.
-Dates and plans created by older builds may use the old UTC-shifted semantics.
-
-After upgrading:
-
-1. Make a copy of the database before the first run.
-2. Run `scan` again for each source.
-3. Recreate plans that were not applied. Do not rely on an old saved plan for
-   folder placement.
-
-Scans are incremental: files whose path, size, and mtime have not changed may
-not be re-read. If you need every date recomputed with the new semantics, start
-from a fresh database as described above and rescan the sources. A database
-created by a newer binary is refused by an older binary; see the migration
-policy below.
-
 ## Interrupted `apply`
 
 `apply` is designed to resume. The plan stays pending, and completed operations
@@ -123,10 +105,10 @@ current operation.
 
 ## Lock file and stale processes
 
-In v0.1.0 every command takes an exclusive lock on `<db>.lock` before opening
-SQLite, including read-only commands. If another process holds it, the command
-waits a short time (about two seconds) and then fails with a clear "database is
-in use" error instead of modifying data.
+Every command takes an exclusive lock on `<db>.lock` before opening SQLite,
+including read-only commands. If another process holds it, the command waits a
+short time (about two seconds) and then fails with a clear "database is in use"
+error instead of modifying data.
 
 - The lock is released when the process exits, including a crash. The kernel
   releases `flock`; a leftover `.lock` file does not by itself mean the database
@@ -169,8 +151,9 @@ the latest embedded migration.
 - Backups are **not rotated** in v0.1. One backup is created per migration run;
   delete old backups manually after verifying the new version works.
 
-`v0.1.0` does not change the schema. The policy applies to future releases and
-to databases created by development builds.
+Every schema change after the first release follows this migration policy.
+Databases created by a newer binary are refused, so a downgrade needs the
+matching backup.
 
 ### Restoring a backup
 

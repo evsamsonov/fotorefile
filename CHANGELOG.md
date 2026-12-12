@@ -9,24 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v0.1.0] - 2026-12-08
 
-First public release.
-
-### Breaking changes
-
-- **Capture dates now use naive wall-clock semantics.** EXIF dates and dates parsed
-  from filenames keep their recorded components. `mtime` uses the file's local
-  components, and video dates use the recorded UTC offset when one exists,
-  otherwise the local components of the machine running the scan. Previously
-  `mtime` and video dates could be shifted to UTC, moving files near midnight to
-  the wrong day or folder.
-- **Existing databases must be rescanned.** The schema does not change, but any
-  date values and plans produced before this release may use the old semantics.
-  Rescan each source and recreate plans that were not applied. See
-  [Upgrading from an older database](docs/recovery.md#upgrading-from-an-older-database).
-- **Windows is no longer supported or released.** Release archives are built for
-  Linux and macOS only. The code may compile on Windows, but it is not tested and
-  the atomic no-replace rename used by `move` is only implemented for Linux and
-  macOS.
+First release.
 
 ### Added
 
@@ -49,7 +32,7 @@ First public release.
 - Database file permissions `0600` and database directory permissions `0700`
   (POSIX).
 - Graceful `Ctrl+C` handling during `scan` and `apply`.
-- Panic recovery per file during scanning: one broken file no longer aborts the
+- Panic recovery per file during scanning: one broken file does not abort the
   whole scan.
 - UTF-8-aware byte-budget truncation for `{orig}` in filename templates.
 - Project licensing and community files: Apache-2.0 `LICENSE`, `NOTICE`,
@@ -70,14 +53,5 @@ First public release.
   attributes, ownership, and birth time are not preserved.
 - `cleanup` caches the canonical copy hash per run and re-checks size, mtime, and
   inode before reuse. Files are still re-verified immediately before deletion.
-- All commands take the database lock for the whole run (v0.1.0 also locks
-  read-only commands).
-- Release builds no longer include Windows artifacts.
-
-### Fixed
-
-- `mtime` and video capture dates no longer shift by the local UTC offset.
-- Scanning no longer stops when a third-party metadata parser panics on a
-  damaged file.
-- Long original filenames are truncated on a valid UTF-8 boundary instead of
-  producing invalid names.
+- All commands take the database lock for the whole run, including read-only
+  commands.

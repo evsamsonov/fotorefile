@@ -13,9 +13,9 @@ All process state (sources, file metadata, the operation plan, and the journal)
 lives in a single SQLite database, so each phase can resume after an
 interruption. The database is a cache: the media on disk is the source of truth.
 
-This is the `v0.1.0` public release. See [CHANGELOG.md](CHANGELOG.md) for what
-changed and [docs/limitations.md](docs/limitations.md) before using the tool on
-an archive you cannot restore from a backup.
+This is the `v0.1.0` release. See [CHANGELOG.md](CHANGELOG.md) for the release
+notes and [docs/limitations.md](docs/limitations.md) before using the tool on an
+archive you cannot restore from a backup.
 
 ## Demo
 
@@ -209,35 +209,14 @@ unreliable on NFS, SMB, and cloud-synced folders. On POSIX, the database file is
 mode `0600` and the default `~/.fotorefile` directory is created with mode
 `0700`.
 
-In v0.1.0 every command takes an exclusive lock for the whole run, including
-read-only commands. If another process holds the lock, the command waits briefly
-and exits with a database-in-use error instead of modifying data. The lock is
-released by the kernel when the process exits, including a crash.
+Every command takes an exclusive lock for the whole run, including read-only
+commands. If another process holds the lock, the command waits briefly and exits
+with a database-in-use error instead of modifying data. The lock is released by
+the kernel when the process exits, including a crash.
 
 See [docs/recovery.md](docs/recovery.md) for rescanning, interrupted `apply`,
 lock files, and how to restore a database. The migration and backup policy is
 described in [Schema versions and migrations](docs/recovery.md#schema-versions-and-migrations).
-
-## Upgrading to v0.1.0
-
-This release changes capture-date semantics to **naive wall-clock** values. EXIF
-dates and filename dates keep their recorded components; `mtime` uses local
-components; video dates use a recorded offset when available, otherwise the
-local components of the scanning machine. Dates from older versions may be
-shifted, especially near midnight.
-
-The database schema does not change, but existing databases and plans may
-contain dates computed with the old semantics:
-
-1. Back up the database.
-2. Run `scan` again for each source.
-3. Recreate plans that were not applied.
-
-A plain rescan is incremental and may not re-read unchanged files. If you need
-every date recomputed, start from a fresh database and rescan; see
-[docs/recovery.md](docs/recovery.md#upgrading-from-an-older-database).
-
-Windows releases were also removed in this release. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Metadata: exiftool recommended
 
