@@ -4,7 +4,7 @@
 and [NOTICE](NOTICE). This file lists the third-party Go modules that are
 compiled into the `fotorefile` binary or are required by its runtime.
 
-Generated on 2026-12-09 with:
+Generated on 2026-12-12 with:
 
 ```bash
 go run github.com/google/go-licenses@latest report ./cmd/fotorefile
@@ -57,9 +57,9 @@ checking its `LICENSE` file.
 | `github.com/spf13/pflag` | BSD-3-Clause | https://github.com/spf13/pflag/blob/v1.0.10/LICENSE |
 | `github.com/xo/terminfo` | MIT | https://github.com/xo/terminfo/blob/abceb7e1c41e/LICENSE |
 | `golang.org/x/net/context` | BSD-3-Clause | https://cs.opensource.google/go/x/net/+/bcab6841:LICENSE |
-| `golang.org/x/sync/errgroup` | BSD-3-Clause | https://cs.opensource.google/go/x/sync/+/v0.21.0:LICENSE |
+| `golang.org/x/sync/errgroup` | BSD-3-Clause | https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE |
 | `golang.org/x/sys/unix` | BSD-3-Clause | https://cs.opensource.google/go/x/sys/+/v0.49.0:LICENSE |
-| `golang.org/x/text` | BSD-3-Clause | https://cs.opensource.google/go/x/text/+/v0.23.0:LICENSE |
+| `golang.org/x/text` | BSD-3-Clause | https://cs.opensource.google/go/x/text/+/v0.45.0:LICENSE |
 | `gopkg.in/yaml.v2` | Apache-2.0 | https://github.com/go-yaml/yaml/blob/v2.4.0/LICENSE |
 | `modernc.org/libc` | BSD-3-Clause | https://gitlab.com/cznic/libc/blob/v1.74.4/LICENSE |
 | `modernc.org/mathutil` | BSD-3-Clause | https://gitlab.com/cznic/mathutil/blob/v1.7.1/LICENSE |
