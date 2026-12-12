@@ -127,8 +127,9 @@ func TestApply_ContinuesAfterOpError(t *testing.T) {
 	require.NoError(t, os.Remove(missing))
 
 	out, err := runCLI(t, "--db", dbPath, "apply")
-	require.NoError(t, err, out)
+	require.Error(t, err, out)
 	assertContains(t, out, "error:")
+	assert.ErrorContains(t, err, "1 operation failed; re-run apply to retry")
 
 	db = openTestDB(t, dbPath)
 	defer func() { _ = db.Close() }()
@@ -174,8 +175,9 @@ func TestApply_RetriesFailedOperations(t *testing.T) {
 
 	require.NoError(t, os.Remove(missing))
 	out1, err := runCLI(t, "--db", dbPath, "apply")
-	require.NoError(t, err, out1)
+	require.Error(t, err, out1)
 	assertContains(t, out1, "error:", "will be retried")
+	assert.ErrorContains(t, err, "1 operation failed; re-run apply to retry")
 
 	db = openTestDB(t, dbPath)
 	saved, ops := mustLatestOps(t, db)

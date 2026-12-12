@@ -51,7 +51,8 @@ fotorefile scan <path>  →  fotorefile plan  →  fotorefile apply  →  fotore
 - **`apply`** executes the plan: copies or moves files, verifies the hash after
   writing, keeps an operation journal, and can resume after an interruption.
   A move deletes a source only after verified placement. Existing destination
-  files are never overwritten.
+  files are never overwritten. If any operation fails, `apply` continues with
+  the rest, prints the report, and exits non-zero.
 - **`cleanup`** is a separate explicit command that deletes confirmed duplicates
   left behind by an applied plan. It first prints a report of candidates (files
   skipped by `apply` because identical content already exists in the target

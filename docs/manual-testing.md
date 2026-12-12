@@ -101,7 +101,8 @@ Expected, in order of preference:
 - the operation fails with a clear rename/`EINVAL`/`ENOTSUP` error;
 - in both cases the source of a failed operation is still present and readable;
 - a pre-existing destination with different content is never overwritten;
-- `apply` reports the failed operation and continues with the others.
+- `apply` reports the failed operation, continues with the others, and exits
+  non-zero.
 
 There is no code fallback for exFAT in v0.1.0. If it fails, record the exact
 error and try `--mode copy` only to determine whether the final rename also
