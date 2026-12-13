@@ -8,7 +8,7 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     commit-message:
-      prefix: chore
+      prefix: fix
       include: scope
     labels:
       - dependencies
