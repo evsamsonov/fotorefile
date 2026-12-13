@@ -54,7 +54,7 @@ func metadataFromNativeExifTags(tags []exif.ExifTag) (Metadata, bool, error) {
 		return Metadata{}, false, nil
 	}
 
-	takenAt, ok := parseExiftoolDate(dateRaw)
+	takenAt, hasOffset, ok := parseExiftoolDate(dateRaw)
 	if !ok {
 		return Metadata{}, false, nil
 	}
@@ -64,8 +64,12 @@ func metadataFromNativeExifTags(tags []exif.ExifTag) (Metadata, bool, error) {
 			return Metadata{
 				TakenAt:      takenAt.Add(d),
 				HasSubSecond: true,
+				HasOffset:    hasOffset,
 			}, true, nil
 		}
 	}
-	return Metadata{TakenAt: takenAt}, true, nil
+	return Metadata{
+		TakenAt:   takenAt,
+		HasOffset: hasOffset,
+	}, true, nil
 }

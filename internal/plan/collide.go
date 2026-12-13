@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // resolveCollisions disambiguates paths within each case-insensitive collision group.
@@ -102,11 +104,17 @@ func stemMates(placed []placedFile, idx int, collisionSet map[int]bool) []int {
 			continue
 		}
 		otherDir, otherStem, _ := splitDest(placed[i].op.DstPath)
-		if strings.EqualFold(otherDir, dir) && strings.EqualFold(otherStem, stem) {
+		if sameStemPart(otherDir, dir) && sameStemPart(otherStem, stem) {
 			mates = append(mates, i)
 		}
 	}
 	return mates
+}
+
+// sameStemPart compares name parts after NFC normalization so composed and
+// decomposed spellings of the same name group together, matching pathKey.
+func sameStemPart(a, b string) bool {
+	return strings.EqualFold(norm.NFC.String(a), norm.NFC.String(b))
 }
 
 func renameMates(placed []placedFile, mates []int, counts map[string]int) (int, error) {
@@ -183,5 +191,5 @@ func splitDest(dst string) (dir, stem, ext string) {
 }
 
 func pathKey(p string) string {
-	return strings.ToLower(filepath.Clean(p))
+	return strings.ToLower(norm.NFC.String(filepath.Clean(p)))
 }

@@ -159,6 +159,35 @@ func TestBuild_UnsortedDefault(t *testing.T) {
 	assert.Equal(t, 1, res.Stats.Unsorted)
 }
 
+func TestBuild_ParentToken(t *testing.T) {
+	taken := tAt(2019, 4, 12, 14, 30, 59, 0)
+	f := file(1, 1, "Camera Uploads/2015-08-01/IMG_1.jpg", "", taken, media.SourceEXIF, true)
+	f.Parent = "2015-08-01"
+	opts := baseOpts()
+	opts.LayoutTpl = "{yyyy}/{parent}"
+	opts.NameTpl = "{parent}_{orig}"
+
+	res, err := plan.Build([]plan.File{f}, opts)
+	require.NoError(t, err)
+
+	assert.Equal(t, filepath.Join("/archive", "2019", "2015-08-01", "2015-08-01_IMG_1.jpg"), res.Ops[0].DstPath)
+}
+
+func TestBuild_UnsortedParent(t *testing.T) {
+	mtime := tAt(2020, 6, 15, 10, 0, 0, 0)
+	f := file(1, 1, "cam/2015-08-01/shot.jpg", "", mtime, media.SourceMtime, false)
+	f.Parent = "2015-08-01"
+	opts := baseOpts()
+	opts.UnsortedPolicy = plan.UnsortedParent
+
+	res, err := plan.Build([]plan.File{f}, opts)
+	require.NoError(t, err)
+
+	op := res.Ops[0]
+	assert.Equal(t, plan.CategoryUnsorted, op.Category)
+	assert.Equal(t, filepath.Join("/archive", "_unsorted", "2015-08-01", "shot.jpg"), op.DstPath)
+}
+
 func TestBuild_UnsortedUseMtimeAsDate(t *testing.T) {
 	mtime := tAt(2020, 6, 15, 10, 0, 0, 0)
 	files := []plan.File{
@@ -284,6 +313,30 @@ func TestBuild_SeriesCollision_SubSecond(t *testing.T) {
 	assert.Equal(t, "2019-04-12_143059.jpg", filepath.Base(ops[1].DstPath))
 	assert.Equal(t, "2019-04-12_143059_200.jpg", filepath.Base(ops[2].DstPath))
 	assert.Equal(t, "2019-04-12_143059_300.jpg", filepath.Base(ops[3].DstPath))
+}
+
+func TestBuild_SeriesCollision_MtimeSubSecondIgnored(t *testing.T) {
+	base := tAt(2019, 4, 12, 14, 30, 59, 0)
+	files := []plan.File{
+		file(1, 1, "a/IMG.JPG", "h1", base.Add(100*time.Millisecond), media.SourceMtime, true),
+		file(2, 1, "b/IMG.JPG", "h2", base.Add(200*time.Millisecond), media.SourceMtime, true),
+	}
+	for i := range files {
+		files[i].HasSubSecond = true
+		// mtime nanoseconds are filesystem noise; they must not shape names.
+		files[i].TakenAt = time.Date(2019, 4, 12, 14, 30, 59,
+			files[i].TakenAt.Nanosecond(), time.UTC)
+	}
+	opts := baseOpts()
+	opts.NameTpl = template.NameDateTime
+
+	res, err := plan.Build(files, opts)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Stats.CollisionsResolved)
+
+	ops := byID(res.Ops)
+	assert.Equal(t, "2019-04-12_143059.jpg", filepath.Base(ops[1].DstPath))
+	assert.Equal(t, "2019-04-12_143059_01.jpg", filepath.Base(ops[2].DstPath))
 }
 
 func TestBuild_SeriesCollision_CounterSuffix(t *testing.T) {
@@ -444,7 +497,7 @@ func TestBuild_GroupCollisionKeepsSharedStem(t *testing.T) {
 	assert.Equal(t, "2019-04-12_143059_01.jpg", filepath.Base(ops[3].DstPath))
 }
 
-func TestBuild_DuplicateCollisionUsesSubSecond(t *testing.T) {
+func TestBuild_DuplicateCollisionIgnoresMtimeSubSecond(t *testing.T) {
 	canon := file(1, 1, "keep/IMG.jpg", "hashA", tAt(2019, 4, 12, 14, 30, 59, 0), media.SourceEXIF, true)
 	takenA := tAt(2019, 4, 12, 14, 30, 59, int(100*time.Millisecond))
 	a := file(2, 1, "DCIM/IMG.jpg", "hashA", takenA, media.SourceMtime, false)
@@ -463,7 +516,7 @@ func TestBuild_DuplicateCollisionUsesSubSecond(t *testing.T) {
 
 	ops := byID(res.Ops)
 	assert.Equal(t, "IMG.jpg", filepath.Base(ops[2].DstPath))
-	assert.Equal(t, "IMG_200.jpg", filepath.Base(ops[3].DstPath))
+	assert.Equal(t, "IMG_01.jpg", filepath.Base(ops[3].DstPath))
 }
 
 func TestBuild_RejectsDestinationOutsideTarget(t *testing.T) {

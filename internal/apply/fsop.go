@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/evsamsonov/fotorefile/internal/hash"
@@ -22,12 +23,16 @@ var (
 	// match the expected source hash. The temporary copy is removed and the
 	// source is left untouched.
 	ErrHashMismatch = errors.New("copy hash does not match source")
+	// ErrRenameUnsupported is returned when the destination filesystem has
+	// no exclusive (no-replace) rename, e.g. exFAT/FAT.
+	ErrRenameUnsupported = errors.New("destination filesystem does not support exclusive (no-replace) rename")
 )
 
 // Copy creates dst via a temp file in the destination directory, verifies
 // SHA-256 against expectedHash (or a fresh hash of src when expectedHash
 // is empty), then atomically renames into place. Existing destinations are
-// never overwritten. Source mtime is preserved on the copy.
+// never overwritten. The copy preserves source mtime and permission bits
+// only: owner, group, and extended attributes are not copied.
 func Copy(src, dst, expectedHash string) error {
 	return copyVerified(src, dst, expectedHash, false)
 }
@@ -173,6 +178,11 @@ func copyVerified(src, dst, expectedHash string, removeSrc bool) error {
 	if err := os.Chtimes(tmpPath, time.Now(), mtime); err != nil {
 		return fmt.Errorf("preserve mtime on %q: %w", tmpPath, err)
 	}
+	// Preserve permission bits before the rename so the copy is never visible
+	// with the restrictive mode CreateTemp picked.
+	if err := os.Chmod(tmpPath, srcInfo.Mode().Perm()); err != nil {
+		return fmt.Errorf("preserve mode on %q: %w", tmpPath, err)
+	}
 
 	// Re-check destination: another writer may have created it during copy.
 	if dstInfo, statErr := os.Lstat(dst); statErr == nil {
@@ -211,7 +221,7 @@ func copyFileContents(src string, dst *os.File) error {
 
 func ensureParent(dst string) error {
 	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // archive directories are meant to be browsable
 		return fmt.Errorf("mkdir %q: %w", dir, err)
 	}
 	return nil
@@ -247,4 +257,32 @@ func resolveExistingDestination(src, dst, wantHash string, dstInfo os.FileInfo, 
 		}
 	}
 	return nil
+}
+
+// wrapRenameError turns an exclusive-rename errno into an actionable error.
+// EEXIST stays a plain destination conflict; the unsupported-rename errnos
+// get a message naming the usual cause (exFAT/FAT) instead of a bare EINVAL.
+func wrapRenameError(oldpath, newpath string, err error) error {
+	if errors.Is(err, syscall.EEXIST) {
+		return fmt.Errorf("%w: %s", ErrExists, newpath)
+	}
+	if isRenameUnsupported(err) {
+		return fmt.Errorf(
+			"%w (e.g. exFAT/FAT): rename %q → %q: %w",
+			ErrRenameUnsupported,
+			oldpath,
+			newpath,
+			err,
+		)
+	}
+	return fmt.Errorf("rename %q → %q: %w", oldpath, newpath, err)
+}
+
+// isRenameUnsupported reports errnos returned by filesystems without an
+// exclusive rename primitive: EINVAL from the VFS or older kernels, and
+// ENOTSUP/EOPNOTSUPP from the filesystem driver.
+func isRenameUnsupported(err error) bool {
+	return errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EOPNOTSUPP)
 }

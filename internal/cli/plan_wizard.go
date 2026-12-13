@@ -296,6 +296,7 @@ func unsortedPolicyGroup(s *wizardState) *huh.Group {
 			Options(
 				huh.NewOption("Use mtime as date (default)", plan.UnsortedUseMtime),
 				huh.NewOption("Put in _unsorted/", plan.UnsortedDir),
+				huh.NewOption("Put in _unsorted/<source folder>/", plan.UnsortedParent),
 			).
 			Value(&s.unsorted),
 	)

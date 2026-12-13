@@ -2,4 +2,8 @@
 .agents/skills/
 .fotorefile
 bin/*
+/dist/
+coverage.txt
 /vendor/
+
+.vscode/

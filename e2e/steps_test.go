@@ -130,6 +130,15 @@ func initializeScenario(ctx *godog.ScenarioContext) {
 		return w.run(args...)
 	})
 
+	ctx.Step(`^I run "([^"]*)" with stdin "([^"]*)"$`, func(cmdline, input string) error {
+		args := splitArgs(w.expand(cmdline))
+		if len(args) == 0 {
+			return fmt.Errorf("empty command")
+		}
+		trackPlanDirs(w, args)
+		return w.runWithStdin(unescapeStdin(input), args...)
+	})
+
 	ctx.Step(`^the command succeeds$`, func() error {
 		if !w.ran {
 			return fmt.Errorf("no command was run")
@@ -391,10 +400,19 @@ func initializeScenario(ctx *godog.ScenarioContext) {
 }
 
 func (w *world) run(args ...string) error {
+	return w.runWithStdin("", args...)
+}
+
+// runWithStdin runs the binary with stdin attached to a string, which makes
+// the non-TTY confirmation path testable without a PTY.
+func (w *world) runWithStdin(stdin string, args ...string) error {
 	bin := os.Getenv("FOTOREFILE_BIN")
 	full := append([]string{"--db", w.dbPath}, args...)
 	cmd := exec.Command(bin, full...)
 	cmd.Dir = w.root
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	env := os.Environ()
 	if w.hideExiftool {
 		emptyBin := filepath.Join(w.root, "empty-bin")
@@ -403,7 +421,10 @@ func (w *world) run(args ...string) error {
 		}
 		env = envWithoutExiftool(env, emptyBin)
 	}
-	cmd.Env = env
+	// Wall-clock dates (mtime, video without an offset) render in the process
+	// timezone. Fixtures set mtimes in UTC, so pin the child process to UTC to
+	// keep expectations independent of the machine running the suite.
+	cmd.Env = append(envWithoutTZ(env), "TZ=UTC")
 	out, err := cmd.CombinedOutput()
 	w.stdout = string(out)
 	w.ran = true
@@ -494,6 +515,17 @@ func containsFlag(args []string, flag string) bool {
 	return false
 }
 
+func envWithoutTZ(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, e := range env {
+		if strings.HasPrefix(e, "TZ=") {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // envWithoutExiftool replaces PATH entirely with emptyBin so LookPath("exiftool")
 // fails. Other PATH tools are also hidden for the duration of the command.
 func envWithoutExiftool(env []string, emptyBin string) []string {
@@ -511,6 +543,11 @@ func envWithoutExiftool(env []string, emptyBin string) []string {
 		out = append(out, "PATH="+emptyBin)
 	}
 	return out
+}
+
+// unescapeStdin expands the "\n" written in a feature-file step argument.
+func unescapeStdin(s string) string {
+	return strings.ReplaceAll(s, `\n`, "\n")
 }
 
 func splitArgs(s string) []string {

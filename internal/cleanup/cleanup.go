@@ -78,6 +78,64 @@ type Builder struct {
 	db *storage.DB
 }
 
+// canonicalHashCache memoizes canonical-copy hashes for one BuildReport call.
+// Several candidates usually share a canonical copy; without the cache each
+// one re-reads the same file. Entries are validated against fresh Lstat data
+// before reuse, so a canonical edited or replaced between candidates is
+// re-hashed instead of returning a stale value. Candidate files are not cached.
+type canonicalHashCache struct {
+	entries map[string]canonicalHashEntry
+	hits    int
+	misses  int
+}
+
+type canonicalHashEntry struct {
+	info os.FileInfo
+	hash string
+	err  error
+}
+
+func newCanonicalHashCache() *canonicalHashCache {
+	return &canonicalHashCache{entries: make(map[string]canonicalHashEntry)}
+}
+
+// hashFile returns the SHA-256 of path, reusing a cached hash only when info
+// still describes the same regular file (os.SameFile) with unchanged size and
+// mtime. info must come from a fresh Lstat of path.
+func (c *canonicalHashCache) hashFile(path string, info os.FileInfo) (string, error) {
+	if c != nil {
+		if entry, ok := c.entries[path]; ok && sameFileState(entry.info, info) {
+			c.hits++
+			return entry.hash, entry.err
+		}
+	}
+
+	h, err := hash.FullHash(path)
+	if err != nil {
+		err = fmt.Errorf("hash canonical copy %q: %w", path, err)
+	}
+	if c != nil {
+		c.entries[path] = canonicalHashEntry{info: info, hash: h, err: err}
+		c.misses++
+	}
+	return h, err
+}
+
+// sameFileState reports whether cached and fresh describe the same regular
+// file with the same size and mtime. os.SameFile is portable across platforms
+// where a raw inode comparison is not.
+func sameFileState(cached, fresh os.FileInfo) bool {
+	if cached == nil || fresh == nil {
+		return false
+	}
+	if !cached.Mode().IsRegular() || !fresh.Mode().IsRegular() {
+		return false
+	}
+	return os.SameFile(cached, fresh) &&
+		cached.Size() == fresh.Size() &&
+		cached.ModTime().Equal(fresh.ModTime())
+}
+
 // NewBuilder returns a Builder bound to db.
 func NewBuilder(db *storage.DB) *Builder {
 	return &Builder{db: db}
@@ -90,6 +148,12 @@ func NewBuilder(db *storage.DB) *Builder {
 // resolved yet (plan not applied, or its archive source removed) are not
 // yet real candidates and are omitted entirely.
 func (b *Builder) BuildReport(ctx context.Context) (Report, error) {
+	return b.buildReport(ctx, newCanonicalHashCache())
+}
+
+// buildReport accepts the cache so tests can observe reuse; callers must use
+// BuildReport, which scopes a fresh cache to this report.
+func (b *Builder) buildReport(ctx context.Context, cache *canonicalHashCache) (Report, error) {
 	rows, err := b.db.ListSkipDupCandidates(ctx)
 	if err != nil {
 		return Report{}, fmt.Errorf("list skip dup candidates: %w", err)
@@ -130,7 +194,7 @@ func (b *Builder) BuildReport(ctx context.Context) (Report, error) {
 			Size:           sizes[row.FileID],
 			canonicalPaths: row.CanonicalPaths,
 		}
-		if err := verify(ctx, &c); err != nil {
+		if err := verify(ctx, &c, cache); err != nil {
 			return Report{}, fmt.Errorf("verify %s: %w", c.SrcPath, err)
 		}
 		if c.Ready() {
@@ -149,7 +213,7 @@ func (b *Builder) BuildReport(ctx context.Context) (Report, error) {
 // a symlink or hardlink back to the candidate would make deletion destroy
 // the only copy. Copies are tried newest first; the first one that matches
 // is recorded in CanonicalPath.
-func verify(ctx context.Context, c *Candidate) error {
+func verify(ctx context.Context, c *Candidate, cache *canonicalHashCache) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("verify candidate: %w", err)
 	}
@@ -158,7 +222,7 @@ func verify(ctx context.Context, c *Candidate) error {
 	if !ok {
 		return nil
 	}
-	return checkCanonical(ctx, c, srcInfo)
+	return checkCanonical(ctx, c, srcInfo, cache)
 }
 
 // checkCandidate validates the file being considered for deletion. It
@@ -203,7 +267,7 @@ func checkCandidate(c *Candidate) (os.FileInfo, bool) {
 
 // checkCanonical records StatusReady when one known copy is a regular file,
 // distinct from the candidate, with the expected hash.
-func checkCanonical(ctx context.Context, c *Candidate, srcInfo os.FileInfo) error {
+func checkCanonical(ctx context.Context, c *Candidate, srcInfo os.FileInfo, cache *canonicalHashCache) error {
 	if len(c.canonicalPaths) == 0 {
 		c.Status = StatusCanonicalBad
 		c.Reason = "canonical copy missing or corrupted: no known copy"
@@ -215,7 +279,7 @@ func checkCanonical(ctx context.Context, c *Candidate, srcInfo os.FileInfo) erro
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("check canonical copy: %w", err)
 		}
-		ok, pathReason := canonicalCopyMatches(path, c.ExpectedHash, srcInfo)
+		ok, pathReason := canonicalCopyMatches(path, c.ExpectedHash, srcInfo, cache)
 		if ok {
 			c.CanonicalPath = path
 			c.Status = StatusReady
@@ -235,7 +299,7 @@ func checkCanonical(ctx context.Context, c *Candidate, srcInfo os.FileInfo) erro
 	return nil
 }
 
-func canonicalCopyMatches(path, expectedHash string, srcInfo os.FileInfo) (bool, string) {
+func canonicalCopyMatches(path, expectedHash string, srcInfo os.FileInfo, cache *canonicalHashCache) (bool, string) {
 	canonInfo, err := os.Lstat(path)
 	if err != nil {
 		return false, fmt.Sprintf("canonical copy missing or corrupted: %v", err)
@@ -247,7 +311,7 @@ func canonicalCopyMatches(path, expectedHash string, srcInfo os.FileInfo) (bool,
 		return false, fmt.Sprintf("canonical copy is the same file as the candidate: %s", path)
 	}
 
-	canonHash, err := hash.FullHash(path)
+	canonHash, err := cache.hashFile(path, canonInfo)
 	if err != nil {
 		return false, fmt.Sprintf("canonical copy missing or corrupted: %v", err)
 	}
@@ -295,6 +359,9 @@ type DeleteResult struct {
 // deleted.
 func (b *Builder) Delete(ctx context.Context, report Report) (DeleteResult, error) {
 	var res DeleteResult
+	// Fresh cache: hashes computed for the report are not trusted here, so
+	// every candidate is compared against the current on-disk state.
+	cache := newCanonicalHashCache()
 	for _, c := range report.Candidates {
 		if err := ctx.Err(); err != nil {
 			return res, fmt.Errorf("delete cancelled: %w", err)
@@ -304,7 +371,7 @@ func (b *Builder) Delete(ctx context.Context, report Report) (DeleteResult, erro
 			continue
 		}
 
-		if err := verify(ctx, &c); err != nil {
+		if err := verify(ctx, &c, cache); err != nil {
 			return res, fmt.Errorf("verify %s: %w", c.SrcPath, err)
 		}
 		if !c.Ready() {

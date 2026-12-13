@@ -98,7 +98,7 @@ func (a *app) newPlanCmd() *cobra.Command {
 		&f.unsortedPolicy,
 		"unsorted-policy",
 		string(plan.UnsortedUseMtime),
-		"unreliable dates: use-mtime-as-date|unsorted-dir",
+		"unreliable dates: use-mtime-as-date|unsorted-dir|unsorted-parent",
 	)
 	cmd.Flags().BoolVarP(
 		&f.yes,
@@ -116,6 +116,8 @@ func (a *app) newPlanCmd() *cobra.Command {
 
 	cmd.AddCommand(a.newPlanShowCmd())
 	cmd.AddCommand(a.newPlanExportCmd())
+	cmd.AddCommand(a.newPlanListCmd())
+	cmd.AddCommand(a.newPlanRmCmd())
 	return cmd
 }
 
@@ -152,10 +154,12 @@ func parseUnsortedPolicy(s string) (plan.UnsortedPolicy, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "unsorted-dir":
 		return plan.UnsortedDir, nil
+	case "unsorted-parent":
+		return plan.UnsortedParent, nil
 	case "use-mtime-as-date":
 		return plan.UnsortedUseMtime, nil
 	default:
-		return "", fmt.Errorf("invalid unsorted-policy %q (want unsorted-dir|use-mtime-as-date)", s)
+		return "", fmt.Errorf("invalid unsorted-policy %q (want unsorted-dir|unsorted-parent|use-mtime-as-date)", s)
 	}
 }
 

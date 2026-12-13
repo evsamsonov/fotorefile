@@ -17,9 +17,11 @@ const MaxPlausibleFuture = 24 * time.Hour
 var nowFunc = time.Now
 
 // IsPlausible reports whether t is in [MinPlausibleTakenAt, now+MaxPlausibleFuture].
+// now is reduced to its local wall-clock components so naive capture dates and
+// the comparison bound share the same UTC-container representation.
 func IsPlausible(t time.Time) bool {
 	if t.Before(MinPlausibleTakenAt) {
 		return false
 	}
-	return !t.After(nowFunc().Add(MaxPlausibleFuture))
+	return !t.After(wallClock(nowFunc()).Add(MaxPlausibleFuture))
 }

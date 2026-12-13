@@ -140,8 +140,18 @@ func assertIntegrationFiles(t *testing.T, files []storage.FileRecord) {
 	mp4 := byRel["videos/with_createdate.mp4"]
 	assert.Equal(t, string(media.KindVideo), mp4.Kind)
 	if mp4.TakenAtSource == string(media.SourceVideo) {
-		assert.True(t, mp4.TakenAt.Equal(wantTaken), "mp4 taken_at = %v, want %v", mp4.TakenAt, wantTaken)
+		// The fixture's tag has no offset, so its UTC value is an instant and
+		// layout uses the machine-local wall clock.
+		wantLocal := wallClockLocal(wantTaken)
+		assert.True(t, mp4.TakenAt.Equal(wantLocal), "mp4 taken_at = %v, want %v", mp4.TakenAt, wantLocal)
 	}
+}
+
+func wallClockLocal(t time.Time) time.Time {
+	t = t.In(time.Local)
+	year, month, day := t.Date()
+	hour, minute, second := t.Clock()
+	return time.Date(year, month, day, hour, minute, second, t.Nanosecond(), time.UTC)
 }
 
 func TestScan_DuplicateCandidatesGetFullHash(t *testing.T) {

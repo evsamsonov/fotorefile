@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/evsamsonov/fotorefile/internal/storage"
+	"github.com/evsamsonov/fotorefile/internal/template"
 )
 
 // LoadFiles loads non-missing rows for organizing and archive sources and
@@ -53,6 +54,7 @@ func FilesFromRecords(rootPath string, recs []storage.FileRecord) []File {
 			SourceID:      r.SourceID,
 			AbsPath:       filepath.Join(rootPath, filepath.FromSlash(r.RelPath)),
 			RelPath:       r.RelPath,
+			Parent:        sourceParent(rootPath, r.RelPath),
 			Size:          r.Size,
 			Kind:          r.Kind,
 			TakenAt:       r.TakenAt,
@@ -64,4 +66,20 @@ func FilesFromRecords(rootPath string, recs []storage.FileRecord) []File {
 		})
 	}
 	return out
+}
+
+// sourceParent returns the sanitized immediate folder name for relPath, or the
+// source root's basename for files at the root.
+func sourceParent(rootPath, relPath string) string {
+	rel := filepath.FromSlash(relPath)
+	dir := filepath.Dir(rel)
+	parent := filepath.Base(dir)
+	if dir == "." || parent == "." {
+		parent = filepath.Base(filepath.Clean(rootPath))
+	}
+	parent = template.SanitizeToken(parent)
+	if parent == "" {
+		return "root"
+	}
+	return parent
 }

@@ -72,7 +72,7 @@ func PreviewNames(files []File, sourceIDs []int64, nameTpl string, n int) []stri
 			continue
 		}
 		base := originalBasename(f.RelPath)
-		rendered := template.JoinName(template.Render(nameTpl, f.TakenAt, base), fileExt(f.RelPath))
+		rendered := template.JoinName(template.Render(nameTpl, f.TakenAt, base, f.Parent), fileExt(f.RelPath))
 		out = append(out, rendered+"  ←  "+f.RelPath)
 		if len(out) >= n {
 			break

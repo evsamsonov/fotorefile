@@ -4,6 +4,7 @@ package plan
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -22,7 +23,16 @@ func FreeBytes(path string) (int64, error) {
 	if err := unix.Statfs(probe, &st); err != nil {
 		return 0, fmt.Errorf("statfs %q: %w", probe, err)
 	}
-	return int64(st.Bavail * uint64(st.Bsize)), nil
+	// A negative block size would wrap on conversion; Statfs never reports one.
+	if st.Bsize <= 0 {
+		return 0, nil
+	}
+	//nolint:gosec // block size is a small positive value reported by the kernel.
+	free := st.Bavail * uint64(st.Bsize)
+	if free > math.MaxInt64 {
+		return math.MaxInt64, nil
+	}
+	return int64(free), nil
 }
 
 // sameVolume reports whether src and the filesystem that would hold dst

@@ -16,7 +16,7 @@ func EnsureTargetWritable(targetRoot string) error {
 	if err != nil {
 		return fmt.Errorf("target path: %w", err)
 	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
+	if err := os.MkdirAll(abs, 0o755); err != nil { //nolint:gosec // archive directories are meant to be browsable
 		return fmt.Errorf("create target directory %q: %w", abs, err)
 	}
 	info, err := os.Stat(abs)

@@ -10,6 +10,7 @@ import (
 func TestDetermineTakenAt(t *testing.T) {
 	fixedNow := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
 	withFixedNow(t, fixedNow)
+	withLocalLocation(t, time.UTC)
 
 	exifDate := time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC)
 	zeroUnixEpoch := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -147,5 +148,107 @@ func takenAtFallbackCases(mtime time.Time) []takenAtCase {
 			mtime:        mtime,
 			want:         TakenAt{Time: mtime, Source: SourceMtime, Reliable: false},
 		},
+	}
+}
+
+func TestDetermineTakenAt_LocalWallClock(t *testing.T) {
+	plus3 := time.FixedZone("UTC+3", 3*60*60)
+	minus5 := time.FixedZone("UTC-5", -5*60*60)
+	withFixedNow(t, time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
+
+	tests := []struct {
+		name         string
+		kind         Kind
+		filename     string
+		providerMeta Metadata
+		providerOK   bool
+		mtime        time.Time
+		local        *time.Location
+		wantTime     time.Time
+		wantSource   Source
+		wantReliable bool
+	}{
+		{
+			name:     "mtime uses UTC+3 wall clock across midnight",
+			kind:     KindPhoto,
+			filename: "random.jpg",
+			// 2024-02-29 22:30 UTC is 2024-03-01 01:30 in UTC+3.
+			mtime:        time.Date(2024, 2, 29, 22, 30, 0, 0, time.UTC),
+			local:        plus3,
+			wantTime:     time.Date(2024, 3, 1, 1, 30, 0, 0, time.UTC),
+			wantSource:   SourceMtime,
+			wantReliable: false,
+		},
+		{
+			name:     "mtime uses UTC-5 wall clock across midnight",
+			kind:     KindPhoto,
+			filename: "random.jpg",
+			// 2024-03-01 04:30 UTC is 2024-02-29 23:30 in UTC-5.
+			mtime:        time.Date(2024, 3, 1, 4, 30, 0, 0, time.UTC),
+			local:        minus5,
+			wantTime:     time.Date(2024, 2, 29, 23, 30, 0, 0, time.UTC),
+			wantSource:   SourceMtime,
+			wantReliable: false,
+		},
+		{
+			name:         "video without offset uses machine local wall clock",
+			kind:         KindVideo,
+			filename:     "clip.mp4",
+			providerMeta: Metadata{TakenAt: time.Date(2024, 2, 29, 22, 30, 0, 0, time.UTC)},
+			providerOK:   true,
+			local:        plus3,
+			wantTime:     time.Date(2024, 3, 1, 1, 30, 0, 0, time.UTC),
+			wantSource:   SourceVideo,
+			wantReliable: true,
+		},
+		{
+			name:     "video with offset keeps recorded components",
+			kind:     KindVideo,
+			filename: "clip.mp4",
+			providerMeta: Metadata{
+				TakenAt:   time.Date(2019, 4, 12, 22, 30, 0, 0, plus3),
+				HasOffset: true,
+			},
+			providerOK:   true,
+			local:        minus5,
+			wantTime:     time.Date(2019, 4, 12, 22, 30, 0, 0, time.UTC),
+			wantSource:   SourceVideo,
+			wantReliable: true,
+		},
+		{
+			name:     "EXIF with offset keeps recorded components",
+			kind:     KindPhoto,
+			filename: "a.jpg",
+			providerMeta: Metadata{
+				TakenAt:   time.Date(2019, 4, 12, 14, 30, 59, 0, plus3),
+				HasOffset: true,
+			},
+			providerOK:   true,
+			local:        minus5,
+			wantTime:     time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC),
+			wantSource:   SourceEXIF,
+			wantReliable: true,
+		},
+		{
+			name:         "filename date keeps recorded components",
+			kind:         KindPhoto,
+			filename:     "IMG_20190412_143059.jpg",
+			mtime:        time.Date(2024, 2, 29, 22, 30, 0, 0, time.UTC),
+			local:        plus3,
+			wantTime:     time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC),
+			wantSource:   SourceFilename,
+			wantReliable: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withLocalLocation(t, tt.local)
+			got := DetermineTakenAt(tt.kind, tt.filename, tt.providerMeta, tt.providerOK, tt.mtime)
+			assert.Equal(t, tt.wantTime.Format("2006-01-02 15:04:05"), got.Time.Format("2006-01-02 15:04:05"))
+			assert.Equal(t, time.UTC, got.Time.Location())
+			assert.Equal(t, tt.wantSource, got.Source)
+			assert.Equal(t, tt.wantReliable, got.Reliable)
+		})
 	}
 }

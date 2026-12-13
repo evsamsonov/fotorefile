@@ -10,10 +10,12 @@ import (
 	"unicode/utf8"
 )
 
-// MaxOrigLen is the maximum rune length of the substituted {orig} value.
-// Longer basenames are truncated so generated paths stay within common
-// filesystem name limits.
-const MaxOrigLen = 120
+// MaxOrigBytes is the maximum UTF-8 byte length of the substituted {orig}
+// value. The budget is in bytes, not runes, because filesystem name limits
+// (commonly 255 bytes per component) are byte limits: a rune can occupy up
+// to 4 bytes, so counting runes would let a name exceed the component limit.
+// 200 bytes leaves room for the date tokens and separators around {orig}.
+const MaxOrigBytes = 200
 
 const (
 	TokenYYYY   = "{yyyy}"
@@ -24,6 +26,7 @@ const (
 	TokenMin    = "{min}"
 	TokenSS     = "{ss}"
 	TokenOrig   = "{orig}"
+	TokenParent = "{parent}"
 )
 
 // Structure presets (folder layout).
@@ -80,6 +83,7 @@ var allTokens = []string{
 	TokenMin,
 	TokenSS,
 	TokenOrig,
+	TokenParent,
 }
 
 var dateTokens = []string{
@@ -92,9 +96,10 @@ var dateTokens = []string{
 	TokenSS,
 }
 
-// Render expands tmpl using takenAt and the original basename (without
-// extension). {orig} is sanitized and truncated to MaxOrigLen.
-func Render(tmpl string, takenAt time.Time, originalBasenameWithoutExt string) string {
+// Render expands tmpl using takenAt, the original basename (without
+// extension), and the source parent folder. {orig} and {parent} are sanitized
+// and truncated to MaxOrigBytes.
+func Render(tmpl string, takenAt time.Time, originalBasenameWithoutExt, parent string) string {
 	orig := sanitizeOrig(originalBasenameWithoutExt)
 	replacer := strings.NewReplacer(
 		TokenYYYY, takenAt.Format("2006"),
@@ -105,8 +110,15 @@ func Render(tmpl string, takenAt time.Time, originalBasenameWithoutExt string) s
 		TokenMin, takenAt.Format("04"),
 		TokenSS, takenAt.Format("05"),
 		TokenOrig, orig,
+		TokenParent, SanitizeToken(parent),
 	)
 	return replacer.Replace(tmpl)
+}
+
+// SanitizeToken removes filesystem-forbidden runes and truncates s to
+// MaxOrigBytes. Use it for values interpolated from existing names or paths.
+func SanitizeToken(s string) string {
+	return truncateOrigBytes(s, MaxOrigBytes)
 }
 
 // LowerExt returns ext with a leading '.' and lower-case letters.
@@ -220,9 +232,13 @@ func containsAny(tmpl string, tokens []string) bool {
 }
 
 func sanitizeOrig(orig string) string {
-	if orig == "" {
-		return orig
-	}
+	return truncateOrigBytes(orig, MaxOrigBytes)
+}
+
+// truncateOrigBytes drops forbidden runes and stops before adding a rune that
+// would exceed maxBytes, so the result is always valid UTF-8 and never ends
+// mid-rune. Invalid input bytes become U+FFFD, which stays valid UTF-8.
+func truncateOrigBytes(orig string, maxBytes int) string {
 	var b strings.Builder
 	b.Grow(len(orig))
 	n := 0
@@ -230,11 +246,12 @@ func sanitizeOrig(orig string) string {
 		if _, bad := forbiddenNameRunes[r]; bad {
 			continue
 		}
-		if n >= MaxOrigLen {
+		size := utf8.RuneLen(r)
+		if n+size > maxBytes {
 			break
 		}
 		b.WriteRune(r)
-		n++
+		n += size
 	}
 	return b.String()
 }

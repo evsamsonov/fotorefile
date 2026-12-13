@@ -1,0 +1,43 @@
+version: 2
+
+project_name: fotorefile
+
+builds:
+  - id: fotorefile
+    main: ./cmd/fotorefile
+    binary: fotorefile
+    env:
+      # modernc.org/sqlite is pure Go, so static cross-compiled binaries work.
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/evsamsonov/fotorefile/internal/cli.version={{ .Tag }}
+      - -X github.com/evsamsonov/fotorefile/internal/cli.commit={{ .Commit }}
+      - -X github.com/evsamsonov/fotorefile/internal/cli.date={{ .CommitDate }}
+    # Reproducible binaries: the build timestamp comes from the commit.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - NOTICE
+      - THIRD_PARTY_LICENSES.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# Release notes are written by hand in the GitHub release.
+changelog:
+  disable: true
+
+release:
+  mode: keep-existing
+  replace_existing_artifacts: true

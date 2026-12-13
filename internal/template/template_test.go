@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -110,10 +111,20 @@ func TestRender(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Render(tt.tmpl, takenAt, "IMG_1234")
+			got := Render(tt.tmpl, takenAt, "IMG_1234", "")
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestRenderParent(t *testing.T) {
+	takenAt := time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC)
+
+	assert.Equal(t, "2019/2015-08-01", Render("{yyyy}/{parent}", takenAt, "IMG_1234", "2015-08-01"))
+	assert.Equal(t, "2015-08-01_IMG_1234", Render("{parent}_{orig}", takenAt, "IMG_1234", "2015-08-01"))
+	assert.Equal(t, "2019/", Render("{yyyy}/{parent}", takenAt, "IMG_1234", ""))
+	assert.Equal(t, "badname", Render(TokenParent, takenAt, "", `bad/name`))
+	assert.Len(t, Render(TokenParent, takenAt, "", strings.Repeat("a", MaxOrigBytes+50)), MaxOrigBytes)
 }
 
 func TestLowerExt(t *testing.T) {
@@ -211,6 +222,16 @@ func TestValidateOK(t *testing.T) {
 		{
 			name: "custom name",
 			tmpl: "{yyyy}{mm}{dd}_{orig}",
+			kind: KindName,
+		},
+		{
+			name: "path with parent",
+			tmpl: "{yyyy}/{parent}",
+			kind: KindPath,
+		},
+		{
+			name: "name with parent",
+			tmpl: "{parent}_{orig}",
 			kind: KindName,
 		},
 	}
@@ -318,6 +339,11 @@ func TestValidateError(t *testing.T) {
 			kind: KindPath,
 		},
 		{
+			name: "path with parent but no date token",
+			tmpl: "{parent}",
+			kind: KindPath,
+		},
+		{
 			name: "path constant",
 			tmpl: "photos",
 			kind: KindPath,
@@ -360,15 +386,79 @@ func TestValidateError(t *testing.T) {
 func TestSanitizeOrig(t *testing.T) {
 	takenAt := time.Date(2019, 4, 12, 14, 30, 59, 0, time.UTC)
 
-	got := Render(TokenOrig, takenAt, `bad/name:with*chars`)
+	got := Render(TokenOrig, takenAt, `bad/name:with*chars`, "")
 	assert.False(t, strings.ContainsAny(got, `/\:*?"<>|`), "sanitized orig still has forbidden chars: %q", got)
 	assert.Equal(t, "badnamewithchars", got)
 
-	long := strings.Repeat("a", MaxOrigLen+50)
-	got = Render(TokenOrig, takenAt, long)
-	assert.Equal(t, MaxOrigLen, utf8Len(got))
+	long := strings.Repeat("a", MaxOrigBytes+50)
+	assert.Len(t, Render(TokenOrig, takenAt, long, ""), MaxOrigBytes)
+
+	tests := []struct {
+		name string
+		orig string
+	}{
+		{
+			name: "cyrillic",
+			orig: strings.Repeat("фото", 100),
+		},
+		{
+			name: "emoji",
+			orig: strings.Repeat("📷", 100),
+		},
+		{
+			name: "mixed",
+			orig: strings.Repeat("фото📷", 60),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rendered := Render(TokenOrig, takenAt, tt.orig, "")
+			assert.True(t, utf8.ValidString(rendered), "invalid UTF-8: %q", rendered)
+			assert.LessOrEqual(t, len(rendered), MaxOrigBytes)
+		})
+	}
 }
 
-func utf8Len(s string) int {
-	return len([]rune(s))
+func TestTruncateOrigBytes(t *testing.T) {
+	// Rune size decides how much of the input fits; the result is always a
+	// rune-aligned prefix of the input.
+	tests := []struct {
+		name     string
+		orig     string
+		maxBytes int
+		wantLen  int
+	}{
+		{
+			name:     "ascii fills budget",
+			orig:     strings.Repeat("a", 10),
+			maxBytes: 4,
+			wantLen:  4,
+		},
+		{
+			name:     "cyrillic fits whole runes",
+			orig:     strings.Repeat("ф", 10),
+			maxBytes: 5,
+			wantLen:  4,
+		},
+		{
+			name:     "emoji never split",
+			orig:     strings.Repeat("📷", 10),
+			maxBytes: 6,
+			wantLen:  4,
+		},
+		{
+			name:     "rune larger than budget yields empty",
+			orig:     "📷",
+			maxBytes: 3,
+			wantLen:  0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := truncateOrigBytes(tt.orig, tt.maxBytes)
+			assert.Len(t, got, tt.wantLen)
+			assert.True(t, utf8.ValidString(got), "invalid UTF-8: %q", got)
+			assert.Equal(t, []rune(tt.orig)[:len([]rune(got))], []rune(got))
+		})
+	}
 }

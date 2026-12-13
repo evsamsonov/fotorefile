@@ -6,13 +6,16 @@ help:
 
 pre-push: lint test ## Run golang lint and test
 
+# Single source of truth for the golangci-lint version, shared with .github/workflows/lint.yml.
+GOLANGCI_VERSION := $(shell cat .golangci-lint-version)
+
 lint: ## Run golang lint using docker
 	go mod download
 	docker run --rm \
 		-v $(shell go env GOPATH)/pkg/mod:/go/pkg/mod \
  		-v ${PWD}:/app \
  		-w /app \
-	    golangci/golangci-lint:v2.15 \
+	    golangci/golangci-lint:$(GOLANGCI_VERSION) \
 	    golangci-lint run --fix -v --modules-download-mode=readonly --timeout=5m
 
 test: ## Run unit tests (excludes e2e build tag)

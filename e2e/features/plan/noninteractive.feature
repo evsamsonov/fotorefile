@@ -21,7 +21,7 @@ Feature: Non-interactive plan
     And an empty directory "target"
     And I scanned "camera"
     When I run "plan --source {camera} --target {target} --mode copy --layout year-month --name datetime-orig --dup-policy keep-in-place --unsorted-policy unsorted-dir"
-    Then the command fails with "Organizing sources"
+    Then the command fails with "wizard"
     When I run "plan show"
     Then the command fails with "no plans"
 

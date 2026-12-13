@@ -32,6 +32,17 @@ func (a *app) newApplyCmd() *cobra.Command {
 			if _, err := fmt.Fprint(cmd.OutOrStdout(), report.Format()); err != nil {
 				return fmt.Errorf("write output: %w", err)
 			}
+			if report.Errors > 0 {
+				noun := "operations"
+				if report.Errors == 1 {
+					noun = "operation"
+				}
+				return fmt.Errorf(
+					"%d %s failed; re-run apply to retry",
+					report.Errors,
+					noun,
+				)
+			}
 			return nil
 		},
 	}

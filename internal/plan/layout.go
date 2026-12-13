@@ -79,7 +79,7 @@ func datedFolderTimes(files []File) []time.Time {
 func evaluatePreset(tmpl string, dates []time.Time) FolderFillStats {
 	counts := make(map[string]int, len(dates))
 	for _, t := range dates {
-		path := template.Render(tmpl, t, "")
+		path := template.Render(tmpl, t, "", "")
 		counts[path]++
 	}
 

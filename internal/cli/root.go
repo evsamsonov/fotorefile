@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,17 +20,24 @@ type app struct {
 	dbPath         string
 	db             *storage.DB
 	cleanupConfirm cleanupConfirmer
+	verbose        bool
 }
 
-// Execute closes the database after cobra returns: cobra does not own the connection.
-func Execute() error {
+// ExecuteContext runs the CLI with ctx. Cancelling ctx stops long commands;
+// command implementations leave pending work resumable.
+func ExecuteContext(ctx context.Context) error {
 	a := &app{}
-	err := a.newRootCmd().Execute()
+	err := a.newRootCmd().ExecuteContext(ctx)
 	a.close()
 	if err != nil {
 		return fmt.Errorf("execute: %w", err)
 	}
 	return nil
+}
+
+// Execute is ExecuteContext without cancellation.
+func Execute() error {
+	return ExecuteContext(context.Background())
 }
 
 func (a *app) close() {
@@ -46,10 +54,18 @@ func (a *app) newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "fotorefile",
 		Short:         "Organize a photo/video archive: scan, plan, apply, cleanup",
+		Version:       versionString(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
-			slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			level := slog.LevelInfo
+			if a.verbose {
+				level = slog.LevelDebug
+			}
+			slog.SetDefault(slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level})))
+			if a.verbose {
+				slog.Debug("Verbose logging enabled")
+			}
 			db, err := storage.New(a.dbPath)
 			if err != nil {
 				return fmt.Errorf("open database: %w", err)
@@ -63,6 +79,7 @@ func (a *app) newRootCmd() *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&a.dbPath, "db", defaultDBPath(), "path to the SQLite state database")
+	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "enable debug logging")
 
 	root.AddCommand(
 		a.newScanCmd(),

@@ -30,15 +30,20 @@ func destinationsForCluster(members []File, opts Options, opKind OpKind) ([]plac
 	takenAt, reliable := bestGroupDate(members)
 	policy := unsortedPolicy(opts)
 
-	if !reliable && policy == UnsortedDir {
-		return unsortedPlaced(members, opts, opKind), nil
+	if !reliable {
+		switch policy {
+		case UnsortedDir:
+			return unsortedPlaced(members, opts, opKind), nil
+		case UnsortedParent:
+			return unsortedParentPlaced(members, opts, opKind), nil
+		}
 	}
 
 	primary := primaryOf(members)
 	orig := originalBasename(primary.RelPath)
 	// One layout/name stem per cluster; extensions differ per member.
-	baseName := template.Render(nameTpl(opts), takenAt, orig)
-	dirRel := template.Render(layoutTpl(opts), takenAt, orig)
+	baseName := template.Render(nameTpl(opts), takenAt, orig, primary.Parent)
+	dirRel := template.Render(layoutTpl(opts), takenAt, orig, primary.Parent)
 	dir := filepath.Join(opts.TargetRoot, filepath.FromSlash(dirRel))
 
 	out := make([]placedFile, 0, len(members))
@@ -60,6 +65,18 @@ func destinationsForCluster(members []File, opts Options, opKind OpKind) ([]plac
 
 func unsortedPlaced(members []File, opts Options, opKind OpKind) []placedFile {
 	dir := filepath.Join(opts.TargetRoot, "_unsorted")
+	return unsortedUnder(members, dir, opKind)
+}
+
+// unsortedParentPlaced keeps unreliable files under _unsorted/<source folder>/
+// so the original location survives without fabricating a capture date.
+func unsortedParentPlaced(members []File, opts Options, opKind OpKind) []placedFile {
+	primary := primaryOf(members)
+	dir := filepath.Join(opts.TargetRoot, "_unsorted", primary.Parent)
+	return unsortedUnder(members, dir, opKind)
+}
+
+func unsortedUnder(members []File, dir string, opKind OpKind) []placedFile {
 	out := make([]placedFile, 0, len(members))
 	for _, f := range members {
 		out = append(out, placedFile{
