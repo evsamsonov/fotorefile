@@ -7,14 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `{parent}` token in folder-layout and filename templates: the file's immediate
-  source folder, or the source root's name for files at the root.
-- `--unsorted-policy unsorted-parent` keeps files with an unreliable (mtime-only)
-  date under `_unsorted/<source folder>/` without inventing a capture date.
-
-## [v0.1.0] - 2026-12-08
+## [v0.1.0] - 2026-12-13
 
 First release.
 
@@ -50,6 +43,10 @@ First release.
 - CI and release checks: Dependabot, CodeQL, `govulncheck`, a DCO check, and
   release archives that include `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`,
   and checksums.
+- `{parent}` token in folder-layout and filename templates: the file's immediate
+  source folder, or the source root's name for files at the root.
+- `--unsorted-policy unsorted-parent` keeps files with an unreliable (mtime-only)
+  date under `_unsorted/<source folder>/` without inventing a capture date.
 
 ### Changed
 
