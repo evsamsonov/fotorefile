@@ -32,9 +32,19 @@ jobs:
           steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
           steps.metadata.outputs.update-type == 'version-update:semver-minor'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash --delete-branch "$PR_URL"
+        run: |
+          # A merge performed with GITHUB_TOKEN does not emit a push event, so
+          # release-please on master would never start. Merging with the same
+          # PAT release-please already uses keeps its rights unchanged and
+          # produces a regular push. Runs started by Dependabot see Dependabot
+          # secrets only, so the token must also be stored there.
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error title=RELEASE_PLEASE_TOKEN is not set::Store the fine-grained PAT (Contents and Pull requests write) as the RELEASE_PLEASE_TOKEN secret, in Dependabot secrets as well as in Actions secrets: Dependabot-triggered runs only see Dependabot secrets."
+            exit 1
+          fi
+          gh pr merge --auto --squash --delete-branch "$PR_URL"
 
       - name: Ask for a manual review of a major update
         if: steps.metadata.outputs.update-type == 'version-update:semver-major'
