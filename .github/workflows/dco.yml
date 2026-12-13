@@ -31,7 +31,15 @@ jobs:
           failed=0
           while IFS= read -r sha; do
             [ -n "$sha" ] || continue
+            author_name=$(git show -s --format='%an' "$sha")
             author_email=$(git show -s --format='%ae' "$sha")
+            # Bots cannot consent to the DCO, so their commits are skipped
+            # instead of failing the check (e.g. dependabot signs off with
+            # support@github.com, which never matches its noreply author email).
+            if [[ "$author_name" == *"[bot]" || "$author_email" == *"[bot]@users.noreply.github.com" ]]; then
+              echo "$sha: skipped (bot author <${author_email}>)"
+              continue
+            fi
             signoffs=$(git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")
             if [ -z "$signoffs" ]; then
               echo "::error::$sha: missing Signed-off-by trailer"
