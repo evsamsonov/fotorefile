@@ -3,6 +3,10 @@ name: release-please
 on:
   push:
     branches: [master]
+  # Safety net: push events can be lost, so allow a manual run and a daily check.
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * *"
 
 permissions:
   contents: read
