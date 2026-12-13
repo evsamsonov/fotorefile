@@ -1,5 +1,14 @@
 # fotorefile
 
+[![tests](https://img.shields.io/github/actions/workflow/status/evsamsonov/fotorefile/test.yml?branch=master&style=flat-square&label=tests&logo=githubactions&logoColor=white)](https://github.com/evsamsonov/fotorefile/actions/workflows/test.yml)
+[![lint](https://img.shields.io/github/actions/workflow/status/evsamsonov/fotorefile/lint.yml?branch=master&style=flat-square&label=lint&logo=githubactions&logoColor=white)](https://github.com/evsamsonov/fotorefile/actions/workflows/lint.yml)
+[![e2e](https://img.shields.io/github/actions/workflow/status/evsamsonov/fotorefile/e2e.yml?branch=master&style=flat-square&label=e2e&logo=githubactions&logoColor=white)](https://github.com/evsamsonov/fotorefile/actions/workflows/e2e.yml)
+[![codeql](https://img.shields.io/github/actions/workflow/status/evsamsonov/fotorefile/codeql.yml?branch=master&style=flat-square&label=codeql&logo=githubactions&logoColor=white)](https://github.com/evsamsonov/fotorefile/actions/workflows/codeql.yml)
+[![release](https://img.shields.io/github/v/release/evsamsonov/fotorefile?style=flat-square&label=release)](https://github.com/evsamsonov/fotorefile/releases/latest)
+[![Go version](https://img.shields.io/github/go-mod/go-version/evsamsonov/fotorefile?style=flat-square&logo=go&logoColor=white)](https://github.com/evsamsonov/fotorefile/blob/master/go.mod)
+[![Go Reference](https://img.shields.io/badge/go.dev-reference-007d9c?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/evsamsonov/fotorefile)
+[![license](https://img.shields.io/github/license/evsamsonov/fotorefile?style=flat-square)](https://github.com/evsamsonov/fotorefile/blob/master/LICENSE)
+
 `fotorefile` is a Go command-line tool for organizing a large photo and video
 archive (for example a multi-terabyte disk accumulated over years): messy
 folders, meaningless filenames, duplicates, and split RAW+JPEG or Live Photo
