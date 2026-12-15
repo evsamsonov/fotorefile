@@ -85,6 +85,12 @@ Use `openspec list --specs` and `openspec spec show <id>` to read specs.
 Never hand-edit `openspec/specs/` or `openspec/changes/archive/`. Never sync
 specs by hand.
 
+A change is implemented in the same branch and pull request that carries it:
+`openspec/changes/<id>/` and the code land together. If implementation surfaces
+something that changes the design, update the change and its deltas in the same
+PR instead of opening a follow-up. A change proposal is never merged on its own,
+without the implementation it describes.
+
 ## Go conventions
 
 ### Core Principles
