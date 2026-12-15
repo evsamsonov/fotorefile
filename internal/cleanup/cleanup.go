@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/evsamsonov/fotorefile/internal/hash"
+	"github.com/evsamsonov/fotorefile/internal/inventory"
 	"github.com/evsamsonov/fotorefile/internal/storage"
 )
 
@@ -52,6 +53,9 @@ type Candidate struct {
 	// canonicalPaths keeps every known copy so Delete can fall back to a
 	// fresh one if the copy chosen for the report disappeared.
 	canonicalPaths []string
+	// archiveCopies links the candidate to inventory rows so every decision
+	// is confirmed by a present archive copy.
+	archiveCopies []storage.ArchiveCopy
 }
 
 func (c Candidate) Ready() bool { return c.Status == StatusReady }
@@ -75,7 +79,8 @@ func (r Report) ReadyCount() int {
 
 // Builder finds and deletes verified skip_dup candidates using state in db.
 type Builder struct {
-	db *storage.DB
+	db  *storage.DB
+	inv *inventory.Service
 }
 
 // canonicalHashCache memoizes canonical-copy hashes for one BuildReport call.
@@ -138,7 +143,7 @@ func sameFileState(cached, fresh os.FileInfo) bool {
 
 // NewBuilder returns a Builder bound to db.
 func NewBuilder(db *storage.DB) *Builder {
-	return &Builder{db: db}
+	return &Builder{db: db, inv: inventory.New(db)}
 }
 
 // BuildReport finds skip_dup candidates already processed by apply,
@@ -162,7 +167,7 @@ func (b *Builder) buildReport(ctx context.Context, cache *canonicalHashCache) (R
 	actionable := make([]storage.SkipDupCandidate, 0, len(rows))
 	fileIDs := make([]int64, 0, len(rows))
 	for _, row := range rows {
-		if len(row.CanonicalPaths) == 0 {
+		if len(row.ArchiveCopies) == 0 {
 			continue
 		}
 		actionable = append(actionable, row)
@@ -189,12 +194,12 @@ func (b *Builder) buildReport(ctx context.Context, cache *canonicalHashCache) (R
 		seen[row.SrcPath] = true
 
 		c := Candidate{
-			SrcPath:        row.SrcPath,
-			ExpectedHash:   row.ExpectedHash,
-			Size:           sizes[row.FileID],
-			canonicalPaths: row.CanonicalPaths,
+			SrcPath:       row.SrcPath,
+			ExpectedHash:  row.ExpectedHash,
+			Size:          sizes[row.FileID],
+			archiveCopies: row.ArchiveCopies,
 		}
-		if err := verify(ctx, &c, cache); err != nil {
+		if err := b.verify(ctx, &c, cache); err != nil {
 			return Report{}, fmt.Errorf("verify %s: %w", c.SrcPath, err)
 		}
 		if c.Ready() {
@@ -213,7 +218,7 @@ func (b *Builder) buildReport(ctx context.Context, cache *canonicalHashCache) (R
 // a symlink or hardlink back to the candidate would make deletion destroy
 // the only copy. Copies are tried newest first; the first one that matches
 // is recorded in CanonicalPath.
-func verify(ctx context.Context, c *Candidate, cache *canonicalHashCache) error {
+func (b *Builder) verify(ctx context.Context, c *Candidate, cache *canonicalHashCache) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("verify candidate: %w", err)
 	}
@@ -222,7 +227,65 @@ func verify(ctx context.Context, c *Candidate, cache *canonicalHashCache) error 
 	if !ok {
 		return nil
 	}
+	if len(c.archiveCopies) > 0 {
+		paths, reason, err := b.confirmInventoryCopies(ctx, c)
+		if err != nil {
+			return err
+		}
+		if len(paths) == 0 {
+			c.Status = StatusCanonicalBad
+			if reason == "" {
+				reason = "canonical copy missing or corrupted: no confirmed archive inventory row"
+			}
+			c.Reason = reason
+			return nil
+		}
+		c.canonicalPaths = paths
+		c.archiveCopies = nil
+	}
 	return checkCanonical(ctx, c, srcInfo, cache)
+}
+
+func (b *Builder) confirmInventoryCopies(
+	ctx context.Context,
+	c *Candidate,
+) ([]string, string, error) {
+	paths := make([]string, 0, len(c.archiveCopies))
+	var reason string
+	for _, copy := range c.archiveCopies {
+		if copy.Status != storage.ArchiveStatusPresent &&
+			copy.Status != storage.ArchiveStatusUnverified {
+			if reason == "" {
+				reason = fmt.Sprintf(
+					"canonical copy missing or corrupted: archive inventory status %s at %s",
+					copy.Status,
+					copy.RelPath,
+				)
+			}
+			continue
+		}
+		archive := storage.Archive{ID: copy.ArchiveID, RootPath: copy.RootPath}
+		row, err := b.db.GetArchiveFile(ctx, copy.ArchiveID, copy.RelPath)
+		if err != nil {
+			return nil, "", fmt.Errorf("get archive inventory row %q: %w", copy.RelPath, err)
+		}
+		ok, updated, err := b.inv.ConfirmArchiveCopy(ctx, archive, row, c.Size, c.ExpectedHash)
+		if err != nil {
+			return nil, "", fmt.Errorf("confirm archive copy %q: %w", copy.RelPath, err)
+		}
+		if ok {
+			paths = append(paths, copy.AbsPath)
+			continue
+		}
+		if reason == "" {
+			reason = fmt.Sprintf(
+				"canonical copy missing or corrupted: archive inventory status %s at %s",
+				updated.Status,
+				copy.RelPath,
+			)
+		}
+	}
+	return paths, reason, nil
 }
 
 // checkCandidate validates the file being considered for deletion. It
@@ -371,7 +434,7 @@ func (b *Builder) Delete(ctx context.Context, report Report) (DeleteResult, erro
 			continue
 		}
 
-		if err := verify(ctx, &c, cache); err != nil {
+		if err := b.verify(ctx, &c, cache); err != nil {
 			return res, fmt.Errorf("verify %s: %w", c.SrcPath, err)
 		}
 		if !c.Ready() {

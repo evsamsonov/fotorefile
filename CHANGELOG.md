@@ -14,6 +14,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Archive inventory: archives are registered as accounting objects and each
+  placed file is recorded in `archive_files` with relative path, size, mtime,
+  full hash, capture date, origin, placement time and state. `apply` writes the
+  inventory row in the same transaction as the operation journal.
+- `plan --archive <path>`: archive destination with inventory-backed
+  deduplication; the archive directory is no longer scanned as a reference
+  source. The plan summary reports files already in the archive and copies
+  confirmed by the disk check.
+- Two-way check before skipping an incoming file: the archive copy must exist
+  and match size/mtime or be re-hashed; missing, changed and conflict rows never
+  count as already present. A changed archive copy is moved to
+  `_conflicts/<time>/<rel_path>` before placing a conflicting incoming file.
+- `archive list` and `archive verify <path>` commands with the `cli-output`
+  contract: result on `stdout`, progress/warnings/details on `stderr`, aligned
+  table on a TTY and tab-separated rows in a pipe, risk-first issue ordering,
+  10-entry default detail limit with `--verbose`, `--quiet`, `--no-color`, and
+  stable exit codes (`0` success including verify discrepancies, `1` runtime
+  error, `2` usage error). A shared `internal/ui` package formats sizes,
+  durations, pluralization, visible-width alignment, color and progress.
+- Schema migration `0004`: `archives` and `archive_files` tables with indexes on
+  `(archive_id, hash)` and `(archive_id, status)`; inventory is seeded from
+  journaled `copy`/`move` operations of saved plans as `unverified` rows, with
+  the latest journal entry winning for duplicate paths. Deleted-plan journal
+  entries are not guessed and trigger an `archive verify` warning on registration.
+- `cleanup` now requires a confirmed `present` archive inventory row (rechecked
+  against disk) before deleting a duplicate, and reports the inventory state when
+  skipping a candidate.
+
+### Changed
+
+- `plan` and `apply` behavior with archive inventory replaces `--archive-source`
+  reference scans; `plan --target` remains accepted for compatibility and uses
+  the same archive target semantics.
+- `internal/plan` accepts an inventory-confirmed hash set and exposes the count
+  of files confirmed by the disk check in plan summaries and dry-run reports.
+
+### Fixed
+
+- `apply` now reads and verifies the actual hash and metadata of the placed
+  file (including same-filesystem moves) before writing a `present` inventory
+  row, and fails the operation instead of committing incomplete metadata.
+- Conflict handling in `apply` restores the changed archive copy if updating
+  its inventory row to `conflict` fails, so a retry keeps the conflict link.
+- Migration seeding processes journal entries in global `journal.id` order and
+  lets a later row with a `NULL` hash replace an earlier hash.
+- Archive root canonicalization resolves symlinks in the longest existing path
+  prefix; cleanup only treats `ErrArchiveNotFound` as an untracked archive.
+- Rejected `--archive-source` is validated before the database is opened or
+  migrated; exit codes no longer depend on error text; `archive verify` color
+  is gated by TTY of `stderr`, its `Next` hint goes to `stderr`, and terminal
+  `Still ...` clears the live progress line first.
+- `plan --target` help and README now describe it as a compatibility alias
+  using the same archive inventory semantics as `--archive`.
+
+### Removed
+
+- `plan --archive-source` flag; it now fails with exit code `2` and a hint to
+  use `--archive <path>`.
+
 ## [v0.1.0] - 2026-12-13
 
 First release.

@@ -165,7 +165,7 @@ func singleExifFile(rel string, size int64, hash string) storage.FileRecord {
 	}
 }
 
-func TestWizardToOptions_RejectsSourceArchiveOverlap(t *testing.T) {
+func TestWizardToOptions_UsesArchiveTarget(t *testing.T) {
 	state := wizardState{
 		confirm:      true,
 		target:       t.TempDir(),
@@ -175,12 +175,19 @@ func TestWizardToOptions_RejectsSourceArchiveOverlap(t *testing.T) {
 		dupPolicy:    plan.DupKeepInPlace,
 		unsorted:     plan.UnsortedDir,
 		sourceIDs:    []int64{1},
-		archiveIDs:   []int64{2, 1},
 	}
 
-	_, err := state.toOptions()
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "source and archive-source overlap")
+	opts, err := state.toOptions()
+	require.NoError(t, err)
+	assert.Equal(t, plan.Options{
+		TargetRoot:     state.target,
+		Mode:           plan.ModeCopy,
+		LayoutTpl:      "{yyyy}/{yyyy}-{mm}",
+		NameTpl:        "{yyyy}-{mm}-{dd}_{hhmmss}_{orig}",
+		DupPolicy:      plan.DupKeepInPlace,
+		UnsortedPolicy: plan.UnsortedDir,
+		SourceIDs:      []int64{1},
+	}, opts)
 }
 
 func TestFormatLayoutOption_IncludesFullestFolder(t *testing.T) {

@@ -313,7 +313,7 @@ func versionOf(name string) (int, error) {
 }
 
 func applyMigration(db *sqlx.DB, script string, version int) (err error) {
-	tx, err := db.Begin()
+	tx, err := db.BeginTxx(context.Background(), nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
@@ -326,6 +326,14 @@ func applyMigration(db *sqlx.DB, script string, version int) (err error) {
 	for _, stmt := range statementsOf(script) {
 		if _, err = tx.Exec(stmt); err != nil {
 			return fmt.Errorf("exec statement %q: %w", stmt, err)
+		}
+	}
+
+	// The archive inventory migration seeds rows from saved plans in Go within
+	// the same transaction, so a failure rolls back the tables and version too.
+	if version == 4 {
+		if err = seedArchiveInventory(context.Background(), tx); err != nil {
+			return fmt.Errorf("seed archive inventory: %w", err)
 		}
 	}
 
