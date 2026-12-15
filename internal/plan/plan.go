@@ -63,8 +63,8 @@ const (
 )
 
 // Options configures Build. SourceIDs are the media roots being organized;
-// ArchiveSourceIDs are reference roots whose full hashes exclude matches
-// from the plan.
+// ArchiveHashes are full hashes confirmed in the archive inventory, and the
+// legacy ArchiveSourceIDs field remains for existing callers.
 type Options struct {
 	TargetRoot       string
 	Mode             Mode
@@ -74,6 +74,7 @@ type Options struct {
 	UnsortedPolicy   UnsortedPolicy
 	SourceIDs        []int64
 	ArchiveSourceIDs []int64
+	ArchiveHashes    map[string]bool
 }
 
 // AbsPath is the absolute source path (root + rel). HasSubSecond reports
@@ -114,6 +115,7 @@ type Stats struct {
 	Duplicates         int
 	SkipDup            int
 	AlreadyInArchive   int
+	ArchiveConfirmed   int
 	CollisionsResolved int
 	BytesToWrite       int64
 }
@@ -128,27 +130,20 @@ func Build(files []File, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	sourceSet := toIDSet(opts.SourceIDs)
-	archiveSet := toIDSet(opts.ArchiveSourceIDs)
-	archiveHashes := collectArchiveHashes(files, archiveSet)
-
-	organizing := make([]File, 0, len(files))
-	for _, f := range files {
-		if sourceSet[f.SourceID] {
-			organizing = append(organizing, f)
-		}
-	}
-	sort.SliceStable(organizing, func(i, j int) bool {
-		return organizing[i].AbsPath < organizing[j].AbsPath
-	}) // stable order makes canonical picks and output reproducible
+	archiveHashes := archiveHashSet(files, opts)
+	organizing := organizingFiles(files, toIDSet(opts.SourceIDs))
 
 	canonical := pickCanonicals(organizing)
 
 	ops := make([]PlannedOp, 0, len(organizing))
 	placeable := make([]File, 0, len(organizing))
 	sizes := make(map[int64]int64, len(organizing))
+	archiveConfirmed := 0
 	for _, f := range organizing {
 		sizes[f.ID] = f.Size
+		if archiveHit(f, opts.ArchiveHashes) {
+			archiveConfirmed++
+		}
 	}
 
 	// A related group stays in one directory. Archive and duplicate policies
@@ -217,10 +212,33 @@ func Build(files []File, opts Options) (Result, error) {
 		return ops[i].FileID < ops[j].FileID
 	})
 
+	stats := Summarize(ops, sizes, collisions)
+	stats.ArchiveConfirmed = archiveConfirmed
 	return Result{
 		Ops:   ops,
-		Stats: Summarize(ops, sizes, collisions),
+		Stats: stats,
 	}, nil
+}
+
+func archiveHashSet(files []File, opts Options) map[string]bool {
+	out := collectArchiveHashes(files, toIDSet(opts.ArchiveSourceIDs))
+	for h := range opts.ArchiveHashes {
+		out[h] = true
+	}
+	return out
+}
+
+func organizingFiles(files []File, sourceSet map[int64]bool) []File {
+	out := make([]File, 0, len(files))
+	for _, f := range files {
+		if sourceSet[f.SourceID] {
+			out = append(out, f)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].AbsPath < out[j].AbsPath
+	}) // stable order makes canonical picks and output reproducible
+	return out
 }
 
 func duplicatePlaced(ops []PlannedOp, files []File) []placedFile {

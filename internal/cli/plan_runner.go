@@ -12,13 +12,16 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 
+	"github.com/evsamsonov/fotorefile/internal/hash"
+	"github.com/evsamsonov/fotorefile/internal/inventory"
 	"github.com/evsamsonov/fotorefile/internal/plan"
 	"github.com/evsamsonov/fotorefile/internal/storage"
 )
 
 type planRunner struct {
-	db *storage.DB
-	f  *planFlags
+	db      *storage.DB
+	f       *planFlags
+	warning string
 }
 
 func newPlanRunner(db *storage.DB, f *planFlags) *planRunner {
@@ -34,6 +37,11 @@ func (r *planRunner) run(cmd *cobra.Command) error {
 	prepared, err := r.prepare(ctx)
 	if err != nil {
 		return fmt.Errorf("prepare: %w", err)
+	}
+	if r.warning != "" {
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", r.warning); err != nil {
+			return fmt.Errorf("write warning: %w", err)
+		}
 	}
 
 	roots, err := loadSourceRoots(ctx, r.db)
@@ -84,13 +92,42 @@ func (r *planRunner) prepare(ctx context.Context) (plan.Prepared, error) {
 		}
 	}
 
-	files, err := plan.LoadFiles(ctx, r.db, opts.SourceIDs, opts.ArchiveSourceIDs)
+	files, err := plan.LoadFiles(ctx, r.db, opts.SourceIDs, nil)
 	if err != nil {
 		return plan.Prepared{}, fmt.Errorf("load files: %w", err)
 	}
-	if len(filterSources(files, opts.SourceIDs)) == 0 {
+	if len(files) == 0 {
 		return plan.Prepared{}, fmt.Errorf("no media files in selected sources")
 	}
+
+	inv := inventory.New(r.db)
+	archive, found, err := inv.Find(ctx, opts.TargetRoot)
+	if err != nil {
+		return plan.Prepared{}, fmt.Errorf("find archive: %w", err)
+	}
+	if found {
+		if err := r.ensureFullHashes(ctx, files, archive.ID); err != nil {
+			return plan.Prepared{}, err
+		}
+		incoming := make(map[string]int64, len(files))
+		for _, f := range files {
+			if f.FullHash != "" {
+				incoming[f.FullHash] = f.Size
+			}
+		}
+		if len(incoming) > 0 {
+			confirmed, err := inv.PlanningHashes(ctx, archive, incoming, !r.f.dryRun)
+			if err != nil {
+				return plan.Prepared{}, fmt.Errorf("check archive inventory: %w", err)
+			}
+			opts.ArchiveHashes = confirmed
+		}
+	}
+	warning, err := inv.DeploymentWarning(ctx, opts.TargetRoot)
+	if err != nil {
+		return plan.Prepared{}, fmt.Errorf("check archive warning: %w", err)
+	}
+	r.warning = warning
 
 	prepared, err := plan.Prepare(files, opts)
 	if err != nil {
@@ -106,8 +143,51 @@ func (r *planRunner) prepare(ctx context.Context) (plan.Prepared, error) {
 	return prepared, nil
 }
 
+// ensureFullHashes computes full hashes lazily for organizing files that do
+// not have one yet when the archive inventory has entries to compare against.
+// Files whose scan found no duplicate candidates store no full hash; top-up
+// deduplication still needs it, so compute and cache it here.
+func (r *planRunner) ensureFullHashes(
+	ctx context.Context,
+	files []plan.File,
+	archiveID int64,
+) error {
+	rows, err := r.db.ListArchiveFiles(ctx, archiveID)
+	if err != nil {
+		return fmt.Errorf("list archive inventory: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	updates := make(map[int64]string)
+	for i := range files {
+		if files[i].FullHash != "" {
+			continue
+		}
+		sum, err := hash.FullHash(files[i].AbsPath)
+		if err != nil {
+			slog.Warn("Failed to compute full hash for planning",
+				slog.String("path", files[i].AbsPath),
+				slog.Any("error", err),
+			)
+			continue
+		}
+		files[i].FullHash = sum
+		updates[files[i].ID] = sum
+	}
+	if !r.f.dryRun {
+		if err := r.db.SetFullHashes(ctx, updates); err != nil {
+			return fmt.Errorf("save full hashes: %w", err)
+		}
+	}
+	return nil
+}
+
 func (r *planRunner) materialize(ctx context.Context, prepared plan.Prepared) (storage.Plan, error) {
 	opts := prepared.Options
+	if _, err := inventory.New(r.db).Register(ctx, opts.TargetRoot); err != nil {
+		return storage.Plan{}, fmt.Errorf("register archive: %w", err)
+	}
 	ops := make([]storage.CreateOpInput, len(prepared.Result.Ops))
 	for i, op := range prepared.Result.Ops {
 		ops[i] = storage.CreateOpInput{
@@ -126,7 +206,6 @@ func (r *planRunner) materialize(ctx context.Context, prepared plan.Prepared) (s
 		DupPolicy:          string(opts.DupPolicy),
 		UnsortedPolicy:     string(opts.UnsortedPolicy),
 		SourceIDs:          opts.SourceIDs,
-		ArchiveSourceIDs:   opts.ArchiveSourceIDs,
 		CollisionsResolved: prepared.Result.Stats.CollisionsResolved,
 		Ops:                ops,
 	})
@@ -141,19 +220,16 @@ func (r *planRunner) optionsFromNonInteractive(ctx context.Context) (plan.Option
 	if err != nil {
 		return plan.Options{}, fmt.Errorf("source: %w", err)
 	}
-	archiveIDs, err := resolveSourceRefs(ctx, r.db, r.f.archiveSources)
-	if err != nil {
-		return plan.Options{}, fmt.Errorf("archive-source: %w", err)
+	rawTarget := r.f.target
+	if r.f.archiveSet {
+		rawTarget = r.f.archive
 	}
-	if overlap := intersectIDs(sourceIDs, archiveIDs); len(overlap) > 0 {
-		return plan.Options{}, fmt.Errorf("source and archive-source overlap: %v", overlap)
-	}
-	absTarget, err := filepath.Abs(r.f.target)
+	absTarget, err := filepath.Abs(rawTarget)
 	if err != nil {
-		return plan.Options{}, fmt.Errorf("target: %w", err)
+		return plan.Options{}, fmt.Errorf("archive: %w", err)
 	}
 	r.f.target = absTarget
-	opts, err := optionsFromFlags(r.f, sourceIDs, archiveIDs)
+	opts, err := optionsFromFlags(r.f, sourceIDs)
 	if err != nil {
 		return plan.Options{}, fmt.Errorf("flags: %w", err)
 	}
@@ -175,20 +251,6 @@ func resolveSourceRefs(ctx context.Context, db *storage.DB, refs []string) ([]in
 		ids = append(ids, src.ID)
 	}
 	return ids, nil
-}
-
-func intersectIDs(a, b []int64) []int64 {
-	set := make(map[int64]bool, len(a))
-	for _, id := range a {
-		set[id] = true
-	}
-	var out []int64
-	for _, id := range b {
-		if set[id] {
-			out = append(out, id)
-		}
-	}
-	return out
 }
 
 func (r *planRunner) checkDiskSpace(target string, need int64) error {
@@ -307,7 +369,11 @@ func writeDryRunReport(
 func writePlanParams(b *strings.Builder, opts plan.Options, roots map[int64]string) {
 	fmt.Fprintf(b, "Parameters:\n")
 	writeSourceRole(b, "organize", opts.SourceIDs, roots)
-	writeSourceRole(b, "archive", opts.ArchiveSourceIDs, roots)
+	fmt.Fprintf(b, "  archive:\n")
+	fmt.Fprintf(b, "    %s\n", opts.TargetRoot)
+	if len(opts.ArchiveSourceIDs) > 0 {
+		writeSourceRole(b, "legacy archive sources", opts.ArchiveSourceIDs, roots)
+	}
 	fmt.Fprintf(b, "  mode=%s  target=%s\n", opts.Mode, opts.TargetRoot)
 	fmt.Fprintf(b, "  layout=%s\n", opts.LayoutTpl)
 	fmt.Fprintf(b, "  name=%s\n", opts.NameTpl)
@@ -356,6 +422,7 @@ func writePlanCategoryBreakdown(b *strings.Builder, s plan.Stats) {
 	fmt.Fprintf(b, "  not copied:          %d\n", notCopied)
 	fmt.Fprintf(b, "    keep-in-place dups: %d\n", s.SkipDup)
 	fmt.Fprintf(b, "    already in archive: %d\n", s.AlreadyInArchive)
+	fmt.Fprintf(b, "    confirmed by check: %d\n", s.ArchiveConfirmed)
 	sum := s.Dated + s.Unsorted + s.Duplicates + notCopied
 	fmt.Fprintf(b, "  category sum:        %d\n", sum)
 	fmt.Fprintf(b, "  name collisions:     %d\n", s.CollisionsResolved)

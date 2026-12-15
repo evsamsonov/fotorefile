@@ -56,7 +56,10 @@ fotorefile scan <path>  →  fotorefile plan  →  fotorefile apply  →  fotore
 - **`plan`** is an interactive wizard that, using previous scans, helps choose
   the destination, copy/move mode, folder-layout and filename templates, and
   policies for duplicates and files without a reliable capture date. The result
-  is an operation plan stored in the database; nothing on disk is changed.
+  is an operation plan stored in the database; nothing on disk is changed. Use
+  `plan --archive <path>` to treat the destination as an inventory-tracked
+  archive: files already present in its inventory are excluded from the plan
+  without scanning the archive directory.
 - **`apply`** executes the plan: copies or moves files, verifies the hash after
   writing, keeps an operation journal, and can resume after an interruption.
   A move deletes a source only after verified placement. Existing destination
@@ -83,6 +86,22 @@ Plan and source management:
   completed operations are kept.
 - **`sources`** / **`sources rm <source>`** — list registered sources and remove
   a finished source from the database (files on disk are not touched).
+- **`archive list`** — list tracked archives with file count, size and inventory
+  state. On a terminal it prints an aligned table; in a pipe it prints
+  `path<TAB>files<TAB>size<TAB>state` rows.
+- **`archive verify <path>`** — reconcile the archive inventory with the files
+  on disk (add missing rows, mark deleted files missing, re-hash changed files).
+  It never deletes, renames or overwrites archive files and exits `0` even when
+  discrepancies are found; problem details go to `stderr`.
+- **`--archive-source`** was removed in favour of `--archive <path>`. Passing it
+  fails with a hint to use `--archive`.
+
+The archive inventory is a cache of what is physically in each archive. It is
+filled by `apply` in the same transaction as the operation journal, seeded from
+saved plans during the schema migration, and repaired by `archive verify` after
+manual edits to the archive. Before skipping an incoming file, `plan` confirms
+that the archive copy exists and matches size/mtime or its full hash; a missing
+or changed copy is never treated as already present.
 
 Run `fotorefile --help` or `fotorefile <command> --help` for the exact flags.
 
@@ -156,7 +175,7 @@ fotorefile scan /Volumes/OldPhotos
 # 2. Create a copy plan. All choices are explicit, so the wizard is skipped.
 fotorefile plan \
   --source /Volumes/OldPhotos \
-  --target /Volumes/Archive \
+  --archive /Volumes/Archive \
   --mode copy \
   --layout year-month-day \
   --name datetime-orig \
@@ -180,7 +199,10 @@ For an interactive plan, omit the flags and run `fotorefile plan`. The wizard
 asks for the same choices and shows a summary before saving.
 
 Use `--mode move` to move files instead of copying. In move mode, duplicates can
-be left in place or moved to `_duplicates/` inside the target.
+be left in place or moved to `_duplicates/` inside the target. `--target` is
+still accepted as a compatibility alias for the archive destination and uses the
+same archive inventory semantics; prefer `--archive <path>` as the documented
+spelling.
 
 Folder-layout and filename templates accept date tokens (`{yyyy}`, `{mm}`,
 `{dd}`, `{hhmmss}`, `{hh}`, `{min}`, `{ss}`), `{orig}` for the original
@@ -205,7 +227,9 @@ fotorefile --db /tmp/fotorefile-demo.sqlite scan testdata/media
 | Flag | Meaning |
 | --- | --- |
 | `--db <path>` | SQLite state database. Default: `~/.fotorefile/db.sqlite`. |
-| `--verbose` | Enable debug logging, including parser panic stacks. |
+| `--verbose` | Enable debug logging, including parser panic stacks; `archive verify` prints all discrepancies. |
+| `--quiet` | Show only errors and the final result. |
+| `--no-color` | Disable ANSI color (also disabled by `NO_COLOR` or a non-TTY stream). |
 | `--version` | Print version, commit, and build date. |
 | `-h`, `--help` | Print help. |
 

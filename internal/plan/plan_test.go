@@ -592,6 +592,38 @@ func TestBuild_ArchiveExclusion(t *testing.T) {
 	assert.False(t, hasArchiveFile)
 }
 
+func TestBuild_InventoryHashesMatchArchiveSourcePaths(t *testing.T) {
+	taken := tAt(2019, 4, 12, 14, 30, 59, 0)
+	archive := file(10, 2, "2019/keep.jpg", "same", taken, media.SourceEXIF, true)
+	incomingNew := file(1, 1, "new.jpg", "fresh", taken, media.SourceEXIF, true)
+	incomingDup := file(2, 1, "old.jpg", "same", taken, media.SourceEXIF, true)
+
+	legacy := baseOpts()
+	legacy.Mode = plan.ModeMove
+	legacy.DupPolicy = plan.DupMoveToDuplicates
+	legacy.ArchiveSourceIDs = []int64{2}
+	legacyRes, err := plan.Build([]plan.File{archive, incomingNew, incomingDup}, legacy)
+	require.NoError(t, err)
+
+	inventoryOpts := baseOpts()
+	inventoryOpts.Mode = plan.ModeMove
+	inventoryOpts.DupPolicy = plan.DupMoveToDuplicates
+	inventoryOpts.ArchiveHashes = map[string]bool{"same": true}
+	inventoryRes, err := plan.Build([]plan.File{incomingNew, incomingDup}, inventoryOpts)
+	require.NoError(t, err)
+
+	legacyOps := byID(legacyRes.Ops)
+	inventoryOps := byID(inventoryRes.Ops)
+	require.Len(t, inventoryRes.Ops, 2)
+	assert.Equal(t, legacyOps[1].DstPath, inventoryOps[1].DstPath)
+	assert.Equal(t, legacyOps[1].Op, inventoryOps[1].Op)
+	assert.Equal(t, legacyOps[1].Category, inventoryOps[1].Category)
+	assert.Equal(t, legacyOps[2].DstPath, inventoryOps[2].DstPath)
+	assert.Equal(t, legacyOps[2].Op, inventoryOps[2].Op)
+	assert.Equal(t, legacyOps[2].Category, inventoryOps[2].Category)
+	assert.Equal(t, 1, inventoryRes.Stats.ArchiveConfirmed)
+}
+
 func TestBuild_EmptyHashIsNotArchiveHit(t *testing.T) {
 	taken := tAt(2019, 4, 12, 14, 30, 59, 0)
 	archive := file(10, 2, "2019/keep.jpg", "same", taken, media.SourceEXIF, true)

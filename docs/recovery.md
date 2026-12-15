@@ -14,6 +14,7 @@ The default database is `~/.fotorefile/db.sqlite`, overridden by `--db`:
 
 - registered sources,
 - file metadata and hashes,
+- registered archives and their inventory,
 - saved plans and their operations,
 - the journal of applied operations and deletions.
 
@@ -48,7 +49,10 @@ a guaranteed full metadata recompute:
    fotorefile plan ...
    ```
 
-   Use the same `--db` path if you used a custom location.
+   Use the same `--db` path if you used a custom location. After rebuilding a
+   database for existing archives, run `fotorefile archive verify <archive-path>`
+   for each archive so the inventory matches the files on disk before the next
+   top-up plan.
 
 A fresh database has no plans and no deletion journal. Keep the old file until
 you are sure you no longer need that history. Never copy a database while a

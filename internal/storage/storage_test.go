@@ -30,7 +30,7 @@ func TestNew_ReopeningIsIdempotentAndPreservesData(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/Volumes/DiskA", rootPath)
 
-	assertUserVersion(t, db2, 3)
+	assertUserVersion(t, db2, latestMigrationVersion(t))
 }
 
 func assertUserVersion(t *testing.T, db *DB, want int) {

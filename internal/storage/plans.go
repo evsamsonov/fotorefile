@@ -18,10 +18,14 @@ const (
 
 // Named query / map keys shared across plan and operation writes.
 const (
-	colStatus  = "status"
-	colSrcPath = "src_path"
-	colDstPath = "dst_path"
-	colPlanID  = "plan_id"
+	colStatus     = "status"
+	colSrcPath    = "src_path"
+	colDstPath    = "dst_path"
+	colPlanID     = "plan_id"
+	colSize       = "size"
+	colMtime      = "mtime"
+	colHash       = "hash"
+	colVerifiedAt = "verified_at"
 )
 
 // Operation status values.
@@ -337,7 +341,7 @@ SET status = :status, error = :error, verified_at = COALESCE(:verified_at, verif
 WHERE id = :id`, map[string]any{
 		colStatus:     status,
 		"error":       errArg,
-		"verified_at": verArg,
+		colVerifiedAt: verArg,
 		"id":          opID,
 	})
 	if err != nil {

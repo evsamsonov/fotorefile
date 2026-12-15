@@ -34,7 +34,7 @@ VALUES (:op_type, :src_path, :dst_path, :hash, :plan_id)`,
 			"op_type":  e.OpType,
 			colSrcPath: e.SrcPath,
 			colDstPath: e.DstPath,
-			"hash":     nullIfEmpty(e.Hash),
+			colHash:    nullIfEmpty(e.Hash),
 			colPlanID:  planID,
 		},
 	)
@@ -44,9 +44,16 @@ VALUES (:op_type, :src_path, :dst_path, :hash, :plan_id)`,
 	return nil
 }
 
-// FinishOperation records a journal row and the operation status in one
-// transaction so a crash cannot leave status=done/skipped without provenance.
-func (db *DB) FinishOperation(ctx context.Context, opID int64, status string, e JournalEntry) error {
+// FinishOperation records a journal row, operation status and optional archive
+// inventory row in one transaction so a crash cannot leave status=done/skipped
+// without provenance.
+func (db *DB) FinishOperation(
+	ctx context.Context,
+	opID int64,
+	status string,
+	e JournalEntry,
+	inv *ArchiveFile,
+) error {
 	if status != OpStatusDone && status != OpStatusSkipped {
 		return fmt.Errorf("finish operation %d: status %q is not done/skipped", opID, status)
 	}
@@ -68,7 +75,7 @@ VALUES (:op_type, :src_path, :dst_path, :hash, :plan_id)`,
 			"op_type":  e.OpType,
 			colSrcPath: e.SrcPath,
 			colDstPath: e.DstPath,
-			"hash":     nullIfEmpty(e.Hash),
+			colHash:    nullIfEmpty(e.Hash),
 			colPlanID:  planID,
 		},
 	); err != nil {
@@ -88,7 +95,7 @@ SET status = :status, error = :error, verified_at = COALESCE(:verified_at, verif
 WHERE id = :id`, map[string]any{
 		colStatus:     status,
 		"error":       errArg,
-		"verified_at": verArg,
+		colVerifiedAt: verArg,
 		"id":          opID,
 	})
 	if err != nil {
@@ -100,6 +107,12 @@ WHERE id = :id`, map[string]any{
 	}
 	if n == 0 {
 		return fmt.Errorf("operation %d: not found", opID)
+	}
+
+	if inv != nil && status == OpStatusDone {
+		if _, err := upsertArchiveFileTx(ctx, tx, *inv); err != nil {
+			return fmt.Errorf("upsert inventory for operation %d: %w", opID, err)
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

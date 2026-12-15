@@ -84,8 +84,8 @@ ON CONFLICT(source_id, rel_path) DO UPDATE SET
 		_, err := stmt.ExecContext(ctx, map[string]any{
 			"source_id":       r.SourceID,
 			"rel_path":        r.RelPath,
-			"size":            r.Size,
-			"mtime":           r.Mtime.UTC().Format(time.RFC3339Nano),
+			colSize:           r.Size,
+			colMtime:          r.Mtime.UTC().Format(time.RFC3339Nano),
 			"kind":            r.Kind,
 			"taken_at":        r.TakenAt.UTC().Format(time.RFC3339Nano),
 			"taken_at_source": r.TakenAtSource,
