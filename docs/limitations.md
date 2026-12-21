@@ -155,10 +155,14 @@ the filesystem before a file is skipped as already present. If files are copied,
 deleted, renamed or changed inside an archive by hand, run
 `fotorefile archive verify <archive-path>` before the next top-up plan; `verify`
 adds missing rows, marks deleted files `missing`, and records changed files as
-`changed` (the next `apply` moves a changed copy to `_conflicts/<time>/` before
-placing the incoming file at the same path). `verify` never deletes, renames or
-reports missing files as zero-exit errors — discrepancies are exit code `0` with
-details on `stderr`.
+`changed`. `verify` and `apply` never move, rename, delete or overwrite
+existing archive files: if a top-up plan lands on a path already occupied in the
+archive (including by a `changed` copy), `plan` gives the incoming file the next
+free `_01`, `_02`, … suffix and leaves the existing file untouched. If an
+unrelated file appears at a planned destination between `plan` and `apply`, that
+operation fails with `destination already exists`, both files stay intact, and
+the remaining operations continue. `verify` never reports missing files as
+zero-exit errors — discrepancies are exit code `0` with details on `stderr`.
 
 If the database is lost, the archive inventory is lost with it; register it
 again with `archive verify <archive-path>` instead of retyping years of

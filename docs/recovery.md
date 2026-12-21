@@ -75,8 +75,12 @@ What happens on resume:
 - Operations already recorded as done are skipped.
 - A destination that already has the expected hash is treated as already
   completed.
-- A destination with different content is never overwritten; that operation is
-  reported as an error.
+- A destination with different content or a directory is never overwritten or
+  moved; that operation is reported as `destination already exists` and an
+  error, while the source and the existing file stay intact.
+- Existing archive files are never moved or renamed. If a path is already
+  occupied when planning, `plan` assigns the incoming file a free `_01`, `_02`,
+  … suffix instead of reusing the path.
 - An interrupted same-filesystem `move` is recognized when the source is gone
   and the destination has the expected hash.
 - Incomplete temporary copies use the `.fotorefile-tmp-*` prefix in the target
@@ -85,8 +89,10 @@ What happens on resume:
 
 Do not edit operation rows in the database to "fix" a plan. Re-run `apply`; if
 an operation keeps failing, check free space, permissions, whether the source
-still exists, and whether an unrelated file occupies the destination. Use
-`plan show <id>` and `--verbose` for details.
+still exists, and whether an unrelated file occupies the destination. A file
+that appeared between `plan` and `apply` can be removed manually before
+re-running `apply <id>`, or you can run `archive verify <archive-path>` and
+build a new plan. Use `plan show <id>` and `--verbose` for details.
 
 An interruption does not roll back operations that already completed. In
 `move` mode some sources may already be gone; the journal records where they

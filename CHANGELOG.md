@@ -25,9 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source. The plan summary reports files already in the archive and copies
   confirmed by the disk check.
 - Two-way check before skipping an incoming file: the archive copy must exist
-  and match size/mtime or be re-hashed; missing, changed and conflict rows never
-  count as already present. A changed archive copy is moved to
-  `_conflicts/<time>/<rel_path>` before placing a conflicting incoming file.
+  and match size/mtime or be re-hashed; missing and changed rows never count as
+  already present. An occupied archive path is resolved in `plan` by assigning
+  the incoming file the next free `_01`, `_02`, … suffix; existing archive files
+  are never moved, renamed or overwritten, and `apply` reports a safe
+  `destination already exists` error if a file appears at the planned path
+  between `plan` and `apply`.
 - `archive list` and `archive verify <path>` commands with the `cli-output`
   contract: result on `stdout`, progress/warnings/details on `stderr`, aligned
   table on a TTY and tab-separated rows in a pipe, risk-first issue ordering,
@@ -57,8 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `apply` now reads and verifies the actual hash and metadata of the placed
   file (including same-filesystem moves) before writing a `present` inventory
   row, and fails the operation instead of committing incomplete metadata.
-- Conflict handling in `apply` restores the changed archive copy if updating
-  its inventory row to `conflict` fails, so a retry keeps the conflict link.
+- Legacy `conflict` inventory rows from development databases no longer
+  participate in deduplication and are repaired by `archive verify`.
 - Migration seeding processes journal entries in global `journal.id` order and
   lets a later row with a `NULL` hash replace an earlier hash.
 - Archive root canonicalization resolves symlinks in the longest existing path
@@ -72,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Automatic moving of changed archive copies aside and the `conflict` inventory
+  status produced by `apply`; occupied paths now receive a suffix during
+  planning instead.
 - `plan --archive-source` flag; it now fails with exit code `2` and a hint to
   use `--archive <path>`.
 

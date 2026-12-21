@@ -103,6 +103,16 @@ manual edits to the archive. Before skipping an incoming file, `plan` confirms
 that the archive copy exists and matches size/mtime or its full hash; a missing
 or changed copy is never treated as already present.
 
+Existing archive files are never moved, renamed or overwritten. When an incoming
+file's computed destination is occupied in the archive (including by a changed
+or unverified copy), `plan` assigns the incoming file the next free `_01`, `_02`,
+… suffix using the same collision resolver as name collisions, and reports the
+archive collision count in the summary and dry-run report. `apply` writes only
+the planned path: if a file appears there between `plan` and `apply`, an
+identical file counts as completed, while different content or a directory
+fails that operation with `destination already exists` without overwriting
+anything or losing the source.
+
 Run `fotorefile --help` or `fotorefile <command> --help` for the exact flags.
 
 ## Installation
