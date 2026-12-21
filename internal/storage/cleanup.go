@@ -12,9 +12,8 @@ import (
 // processed that operation (status=skipped).
 //
 // Canonical copies come from the archive inventory of the plan's target
-// archive. Every row matching ExpectedHash is returned, including missing,
-// changed and conflict rows so cleanup can report why the copy is not
-// confirmed.
+// archive. Every row matching ExpectedHash is returned, including missing and
+// changed rows so cleanup can report why the copy is not confirmed.
 type SkipDupCandidate struct {
 	OperationID   int64
 	FileID        int64

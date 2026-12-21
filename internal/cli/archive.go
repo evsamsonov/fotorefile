@@ -96,9 +96,6 @@ func archiveInventoryState(s storage.ArchiveSummary) string {
 	if s.Changed > 0 {
 		parts = append(parts, ui.Count(s.Changed, "changed", "changed"))
 	}
-	if s.Conflict > 0 {
-		parts = append(parts, ui.Count(s.Conflict, "conflict", "conflict"))
-	}
 	if len(parts) == 0 {
 		return "ok"
 	}

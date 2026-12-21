@@ -402,7 +402,7 @@ BEGIN SELECT RAISE(ABORT, 'deterministic commit failure'); END`)
 	assertContains(t, stdout, "Added: 0", "Missing: 0", "Changed: 0")
 }
 
-func TestApply_MovesChangedCopyToConflicts(t *testing.T) {
+func TestPlanAndApply_ChangedArchiveCopyGetsSuffix(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "db.sqlite")
 	archive := filepath.Join(t.TempDir(), "archive")
 	srcRoot := filepath.Join(t.TempDir(), "src")
@@ -429,41 +429,160 @@ func TestApply_MovesChangedCopyToConflicts(t *testing.T) {
 
 	out, err = runCLI(t, archivePlanArgs(dbPath, srcID, archive)...)
 	require.NoError(t, err, out)
+	assertContains(t, out, "archive collisions:  1")
+
+	ops, err := latestPlanOps(t, dbPath)
+	require.NoError(t, err)
+	require.Len(t, ops, 1)
+	wantPath := filepath.Join(archive, "2019", "2019-04", "2019-04-12_143059_IMG_20190412_143059_01.jpg")
+	assert.Equal(t, wantPath, ops[0].DstPath)
+
 	out, err = runCLI(t, "--db", dbPath, "apply")
 	require.NoError(t, err, out)
-	assertContains(t, out, "_conflicts")
 
-	data, err := os.ReadFile(targetPath)
+	got, err := os.ReadFile(targetPath)
 	require.NoError(t, err)
-	assert.Equal(t, applyMinimalJPEG, data, "incoming file placed at target path")
+	assert.Equal(t, modified, got, "existing changed archive copy must stay in place")
+	placed, err := os.ReadFile(wantPath)
+	require.NoError(t, err)
+	assert.Equal(t, applyMinimalJPEG, placed)
+	assertNoFilesUnder(t, filepath.Join(archive, "_conflicts"))
 
 	rows = archiveInventoryRows(t, dbPath, archive)
 	require.Len(t, rows, 2)
-	var conflictRows, presentRows int
 	for _, row := range rows {
-		switch row.Status {
-		case storage.ArchiveStatusConflict:
-			conflictRows++
-			assert.True(t, strings.HasPrefix(row.RelPath, "_conflicts/"))
+		switch row.RelPath {
+		case "2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg":
+			assert.Equal(t, storage.ArchiveStatusChanged, row.Status)
 			assert.Equal(t, oldOrigin, row.OriginPath.String)
-			conflictAbs := filepath.Join(archive, filepath.FromSlash(row.RelPath))
-			got, err := os.ReadFile(conflictAbs)
-			require.NoError(t, err)
-			assert.Equal(t, modified, got)
-		case storage.ArchiveStatusPresent:
-			presentRows++
-			assert.Equal(t, "2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg", row.RelPath)
+		case "2019/2019-04/2019-04-12_143059_IMG_20190412_143059_01.jpg":
+			assert.Equal(t, storage.ArchiveStatusPresent, row.Status)
+		default:
+			t.Fatalf("unexpected inventory path %q", row.RelPath)
 		}
 	}
-	assert.Equal(t, 1, conflictRows)
-	assert.Equal(t, 1, presentRows)
 
-	// Re-running apply on the completed plan does not hit the conflict again.
 	latest, err := latestPlan(t, dbPath)
 	require.NoError(t, err)
 	out, err = runCLI(t, "--db", dbPath, "apply", strconv.FormatInt(latest.ID, 10))
 	require.NoError(t, err, out)
-	assert.NotContains(t, out, "conflicts moved")
+	assertContains(t, out, "done:    0")
+	assertNoFilesUnder(t, filepath.Join(archive, "_conflicts"))
+}
+
+func TestApply_RaceFileAtDestinationFailsSafelyAndRetries(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "db.sqlite")
+	archive := filepath.Join(t.TempDir(), "archive")
+	srcRoot := filepath.Join(t.TempDir(), "src")
+	srcA := writeMedia(t, srcRoot, "a/IMG_20190412_143059.jpg", applyMinimalJPEG)
+	contentB := flipLastByte(applyMinimalJPEG, 0x11)
+	srcB := writeMedia(t, srcRoot, "b/IMG_20190413_143059.jpg", contentB)
+	srcID := scanSourceCLI(t, dbPath, srcRoot)
+
+	out, err := runCLI(t, archivePlanArgs(dbPath, srcID, archive)...)
+	require.NoError(t, err, out)
+	ops, err := latestPlanOps(t, dbPath)
+	require.NoError(t, err)
+	require.Len(t, ops, 2)
+	var opA, opB storage.Operation
+	for _, op := range ops {
+		if strings.Contains(op.SrcPath, "IMG_20190412_143059") {
+			opA = op
+		} else {
+			opB = op
+		}
+	}
+	require.NotEmpty(t, opA.DstPath)
+	require.NotEmpty(t, opB.DstPath)
+
+	blocker := flipLastByte(applyMinimalJPEG, 0x77)
+	writeMedia(t, archive, mustRelPath(t, archive, opA.DstPath), blocker)
+
+	stdout, stderr, err := runCLISplit(t, "--db", dbPath, "apply")
+	require.Error(t, err)
+	assert.Contains(t, stderr, "destination already exists")
+	assertContains(t, stdout, "done:    1", "error:   1")
+
+	got, err := os.ReadFile(opA.DstPath)
+	require.NoError(t, err)
+	assert.Equal(t, blocker, got, "foreign destination must not be overwritten")
+	got, err = os.ReadFile(opB.DstPath)
+	require.NoError(t, err)
+	assert.Equal(t, contentB, got, "other operations must still complete")
+	assert.FileExists(t, srcA)
+	assert.FileExists(t, srcB)
+	assertNoFilesUnder(t, filepath.Join(archive, "_conflicts"))
+
+	ops, err = latestPlanOps(t, dbPath)
+	require.NoError(t, err)
+	statuses := make(map[string]string, len(ops))
+	for _, op := range ops {
+		statuses[op.SrcPath] = op.Status
+	}
+	assert.Equal(t, storage.OpStatusError, statuses[filepath.Join(srcRoot, "a", "IMG_20190412_143059.jpg")])
+	assert.Equal(t, storage.OpStatusDone, statuses[filepath.Join(srcRoot, "b", "IMG_20190413_143059.jpg")])
+
+	require.NoError(t, os.Remove(opA.DstPath))
+	out, err = runCLI(t, "--db", dbPath, "apply")
+	require.NoError(t, err, out)
+	got, err = os.ReadFile(opA.DstPath)
+	require.NoError(t, err)
+	assert.Equal(t, applyMinimalJPEG, got)
+
+	ops, err = latestPlanOps(t, dbPath)
+	require.NoError(t, err)
+	for _, op := range ops {
+		assert.Equal(t, storage.OpStatusDone, op.Status)
+	}
+	assert.Len(t, archiveInventoryRows(t, dbPath, archive), 2)
+	assertNoFilesUnder(t, filepath.Join(archive, "_conflicts"))
+}
+
+func TestApply_RaceDestinationWithExpectedHashCountsAsCompleted(t *testing.T) {
+	for _, mode := range []string{"copy", "move"} {
+		t.Run(mode, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "db.sqlite")
+			archive := filepath.Join(t.TempDir(), "archive")
+			srcRoot := filepath.Join(t.TempDir(), "src")
+			srcPath := writeMedia(t, srcRoot, "DCIM/IMG_20190412_143059.jpg", applyMinimalJPEG)
+			srcID := scanSourceCLI(t, dbPath, srcRoot)
+
+			args := archivePlanArgs(dbPath, srcID, archive)
+			for i := range args {
+				if args[i] == "--mode" && i+1 < len(args) {
+					args[i+1] = mode
+				}
+			}
+			out, err := runCLI(t, args...)
+			require.NoError(t, err, out)
+			ops, err := latestPlanOps(t, dbPath)
+			require.NoError(t, err)
+			require.Len(t, ops, 1)
+			writeMedia(t, archive, mustRelPath(t, archive, ops[0].DstPath), applyMinimalJPEG)
+
+			out, err = runCLI(t, "--db", dbPath, "apply")
+			require.NoError(t, err, out)
+			got, err := os.ReadFile(ops[0].DstPath)
+			require.NoError(t, err)
+			assert.Equal(t, applyMinimalJPEG, got)
+			if mode == "move" {
+				assert.NoFileExists(t, srcPath)
+			} else {
+				assert.FileExists(t, srcPath)
+			}
+			rows := archiveInventoryRows(t, dbPath, archive)
+			require.Len(t, rows, 1)
+			assert.Equal(t, storage.ArchiveStatusPresent, rows[0].Status)
+			assertNoFilesUnder(t, filepath.Join(archive, "_conflicts"))
+		})
+	}
+}
+
+func mustRelPath(t *testing.T, root, path string) string {
+	t.Helper()
+	rel, err := filepath.Rel(root, path)
+	require.NoError(t, err)
+	return rel
 }
 
 func TestArchiveListAndVerifyCLI(t *testing.T) {
@@ -904,80 +1023,6 @@ func TestPlan_ArchiveSourceRejectedBeforeOpeningOrMigratingDB(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, 2, ExitCode(err))
 	assert.NoFileExists(t, freshDB)
-}
-
-func TestApply_ConflictRollbackThenRetryPreservesConflictStatus(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "db.sqlite")
-	archive := filepath.Join(t.TempDir(), "archive")
-	srcRoot := filepath.Join(t.TempDir(), "src")
-	writeMedia(t, srcRoot, "DCIM/IMG_20190412_143059.jpg", applyMinimalJPEG)
-	srcID := scanSourceCLI(t, dbPath, srcRoot)
-
-	out, err := runCLI(t, archivePlanArgs(dbPath, srcID, archive)...)
-	require.NoError(t, err, out)
-	out, err = runCLI(t, "--db", dbPath, "apply")
-	require.NoError(t, err, out)
-
-	targetPath := filepath.Join(archive, "2019", "2019-04", "2019-04-12_143059_IMG_20190412_143059.jpg")
-	modified := flipLastByte(applyMinimalJPEG, 0x66)
-	require.NoError(t, os.WriteFile(targetPath, modified, 0o644))
-	_, stderr, err := runCLISplit(t, "--db", dbPath, "archive", "verify", archive)
-	require.NoError(t, err, stderr)
-
-	out, err = runCLI(t, archivePlanArgs(dbPath, srcID, archive)...)
-	require.NoError(t, err, out)
-
-	db := openTestDB(t, dbPath)
-	_, err = db.Exec(`CREATE TRIGGER reject_conflict BEFORE UPDATE ON archive_files
-WHEN NEW.status = 'conflict'
-BEGIN SELECT RAISE(ABORT, 'reject conflict'); END`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-
-	_, err = runCLI(t, "--db", dbPath, "apply")
-	require.Error(t, err)
-
-	got, err := os.ReadFile(targetPath)
-	require.NoError(t, err)
-	assert.Equal(t, modified, got, "failed status update must restore the changed copy")
-	rows := archiveInventoryRows(t, dbPath, archive)
-	require.Len(t, rows, 1)
-	assert.Equal(t, storage.ArchiveStatusChanged, rows[0].Status)
-	assert.Equal(t, "2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg", rows[0].RelPath)
-	assertNoFilesUnder(t, filepath.Join(archive, "_conflicts"))
-
-	db = openTestDB(t, dbPath)
-	_, err = db.Exec(`DROP TRIGGER reject_conflict`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-
-	out, err = runCLI(t, "--db", dbPath, "apply")
-	require.NoError(t, err, out)
-	got, err = os.ReadFile(targetPath)
-	require.NoError(t, err)
-	assert.Equal(t, applyMinimalJPEG, got)
-
-	stdout, stderr, err := runCLISplit(t, "--db", dbPath, "archive", "verify", archive)
-	require.NoError(t, err, stderr)
-	assertContains(t, stdout, "Added: 0")
-	rows = archiveInventoryRows(t, dbPath, archive)
-	require.Len(t, rows, 2)
-	var present, conflict int
-	for _, row := range rows {
-		switch row.Status {
-		case storage.ArchiveStatusPresent:
-			present++
-			assert.Equal(t, "2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg", row.RelPath)
-		case storage.ArchiveStatusConflict:
-			conflict++
-			assert.True(t, strings.HasPrefix(row.RelPath, "_conflicts/"))
-			conflictData, readErr := os.ReadFile(filepath.Join(archive, filepath.FromSlash(row.RelPath)))
-			require.NoError(t, readErr)
-			assert.Equal(t, modified, conflictData)
-		}
-	}
-	assert.Equal(t, 1, present)
-	assert.Equal(t, 1, conflict)
 }
 
 func TestPlanHelp_TargetUsesArchiveInventorySemantics(t *testing.T) {

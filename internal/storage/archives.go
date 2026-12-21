@@ -17,7 +17,6 @@ const (
 	ArchiveStatusPresent    = "present"
 	ArchiveStatusMissing    = "missing"
 	ArchiveStatusChanged    = "changed"
-	ArchiveStatusConflict   = "conflict"
 )
 
 // ErrArchiveNotFound is returned when an archive root or id is not tracked.
@@ -102,7 +101,6 @@ type ArchiveSummary struct {
 	Missing    int64
 	Unverified int64
 	Changed    int64
-	Conflict   int64
 }
 
 // UpsertArchive inserts an archive by canonical root or returns the existing
@@ -136,8 +134,8 @@ SELECT id, root_path FROM archives WHERE root_path = ?`, rootPath).
 }
 
 // ListArchiveSummaries returns every archive with inventory counts. Missing,
-// changed, conflict and unverified rows still exist in the table, but Files
-// and Bytes count rows whose media is not known to be absent.
+// changed and unverified rows still exist in the table, but Files and Bytes
+// count rows whose media is not known to be absent.
 func (db *DB) ListArchiveSummaries(ctx context.Context) ([]ArchiveSummary, error) {
 	rows, err := db.QueryContext(ctx, `
 SELECT a.root_path,
@@ -145,8 +143,7 @@ SELECT a.root_path,
        COALESCE(SUM(CASE WHEN f.status != 'missing' THEN COALESCE(f.size, 0) ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN f.status = 'missing' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN f.status = 'unverified' THEN 1 ELSE 0 END), 0),
-       COALESCE(SUM(CASE WHEN f.status = 'changed' THEN 1 ELSE 0 END), 0),
-       COALESCE(SUM(CASE WHEN f.status = 'conflict' THEN 1 ELSE 0 END), 0)
+       COALESCE(SUM(CASE WHEN f.status = 'changed' THEN 1 ELSE 0 END), 0)
 FROM archives a
 LEFT JOIN archive_files f ON f.archive_id = a.id
 GROUP BY a.id, a.root_path
@@ -161,7 +158,7 @@ ORDER BY a.id`)
 		var s ArchiveSummary
 		if err := rows.Scan(
 			&s.RootPath, &s.Files, &s.Bytes,
-			&s.Missing, &s.Unverified, &s.Changed, &s.Conflict,
+			&s.Missing, &s.Unverified, &s.Changed,
 		); err != nil {
 			return nil, fmt.Errorf("scan archive summary: %w", err)
 		}
@@ -356,29 +353,6 @@ WHERE id = :id`, map[string]any{
 	})
 	if err != nil {
 		return fmt.Errorf("update archive file %d: %w", f.ID, err)
-	}
-	return nil
-}
-
-// MarkArchiveFileConflict moves an inventory row to the conflict path and
-// marks it conflict without losing provenance.
-func (db *DB) MarkArchiveFileConflict(
-	ctx context.Context,
-	id int64,
-	newRelPath string,
-	verifiedAt time.Time,
-) error {
-	_, err := db.ExecContext(ctx, `
-UPDATE archive_files
-SET rel_path = ?, status = ?, verified_at = ?
-WHERE id = ?`,
-		newRelPath,
-		ArchiveStatusConflict,
-		verifiedAt.UTC().Format(time.RFC3339Nano),
-		id,
-	)
-	if err != nil {
-		return fmt.Errorf("mark archive file %d conflict: %w", id, err)
 	}
 	return nil
 }

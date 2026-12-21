@@ -68,3 +68,61 @@ Feature: Archive inventory and top-up
     When I run "plan --source {camera} --archive-source {archive} --target {target} --mode copy --layout year-month --name datetime-orig --dup-policy keep-in-place --unsorted-policy unsorted-dir --yes"
     Then the command fails with "--archive-source was removed"
     And the output contains "--archive <path>"
+
+  Scenario: Occupied archive path gets a counter suffix and existing copies stay in place
+    Given a directory "archive" with files:
+      | path                                                   | content    |
+      | 2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg | photo:keep |
+    And a directory "camera" with files:
+      | path                         | content   |
+      | DCIM/IMG_20190412_143059.jpg | photo:new |
+    When I run "archive verify {archive}"
+    Then the command succeeds
+    When I change content of "2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg" in "archive" to "photo:changed"
+    And I run "archive verify {archive}"
+    Then the command succeeds
+    And the output contains "Changed: 1"
+    And I scanned "camera"
+    When I run "plan --source {camera} --archive {archive} --mode copy --layout year-month --name datetime-orig --dup-policy keep-in-place --unsorted-policy unsorted-dir --yes"
+    Then the command succeeds
+    And the output contains "archive collisions:"
+    And the plan contains exactly:
+      | op   | src                          | dst                                                         | category |
+      | copy | DCIM/IMG_20190412_143059.jpg | 2019/2019-04/2019-04-12_143059_IMG_20190412_143059_01.jpg  | dated    |
+    When I run "apply"
+    Then the command succeeds
+    And "archive" contains exactly files:
+      | path                                                      | content       |
+      | 2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg    | photo:changed |
+      | 2019/2019-04/2019-04-12_143059_IMG_20190412_143059_01.jpg | photo:new     |
+    And the output does not contain "_conflicts"
+
+  Scenario: File appearing at a planned destination before apply fails one op safely
+    Given a directory "camera" with files:
+      | path                         | content |
+      | DCIM/IMG_20190412_143059.jpg | photo:a |
+      | DCIM/IMG_20190413_143059.jpg | photo:b |
+    And an empty directory "archive"
+    And I scanned "camera"
+    When I run "plan --source {camera} --archive {archive} --mode copy --layout year-month --name datetime-orig --dup-policy keep-in-place --unsorted-policy unsorted-dir --yes"
+    Then the command succeeds
+    Given a directory "archive" with files:
+      | path                                                   | content     |
+      | 2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg | photo:racer |
+    When I run "apply"
+    Then the command fails with "destination already exists"
+    And the output shows "error" = 1
+    And the output shows "done" = 1
+    And "archive" contains exactly files:
+      | path                                                   | content     |
+      | 2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg | photo:racer |
+      | 2019/2019-04/2019-04-13_143059_IMG_20190413_143059.jpg | photo:b     |
+    And "camera" is unchanged
+    And the output does not contain "_conflicts"
+    When I delete "2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg" from "archive"
+    And I run "apply"
+    Then the command succeeds
+    And "archive" contains exactly files:
+      | path                                                   | content |
+      | 2019/2019-04/2019-04-12_143059_IMG_20190412_143059.jpg | photo:a |
+      | 2019/2019-04/2019-04-13_143059_IMG_20190413_143059.jpg | photo:b |

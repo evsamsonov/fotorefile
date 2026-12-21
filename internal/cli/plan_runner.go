@@ -101,27 +101,8 @@ func (r *planRunner) prepare(ctx context.Context) (plan.Prepared, error) {
 	}
 
 	inv := inventory.New(r.db)
-	archive, found, err := inv.Find(ctx, opts.TargetRoot)
-	if err != nil {
-		return plan.Prepared{}, fmt.Errorf("find archive: %w", err)
-	}
-	if found {
-		if err := r.ensureFullHashes(ctx, files, archive.ID); err != nil {
-			return plan.Prepared{}, err
-		}
-		incoming := make(map[string]int64, len(files))
-		for _, f := range files {
-			if f.FullHash != "" {
-				incoming[f.FullHash] = f.Size
-			}
-		}
-		if len(incoming) > 0 {
-			confirmed, err := inv.PlanningHashes(ctx, archive, incoming, !r.f.dryRun)
-			if err != nil {
-				return plan.Prepared{}, fmt.Errorf("check archive inventory: %w", err)
-			}
-			opts.ArchiveHashes = confirmed
-		}
+	if err := r.resolveArchiveInventory(ctx, inv, files, &opts); err != nil {
+		return plan.Prepared{}, err
 	}
 	warning, err := inv.DeploymentWarning(ctx, opts.TargetRoot)
 	if err != nil {
@@ -143,6 +124,53 @@ func (r *planRunner) prepare(ctx context.Context) (plan.Prepared, error) {
 	return prepared, nil
 }
 
+func (r *planRunner) resolveArchiveInventory(
+	ctx context.Context,
+	inv *inventory.Service,
+	files []plan.File,
+	opts *plan.Options,
+) error {
+	archive, found, err := inv.Find(ctx, opts.TargetRoot)
+	if err != nil {
+		return fmt.Errorf("find archive: %w", err)
+	}
+	if !found {
+		return nil
+	}
+	rows, err := r.db.ListArchiveFiles(ctx, archive.ID)
+	if err != nil {
+		return fmt.Errorf("list archive inventory: %w", err)
+	}
+	if err := r.ensureFullHashes(ctx, files, rows); err != nil {
+		return err
+	}
+	incoming := make(map[string]int64, len(files))
+	for _, f := range files {
+		if f.FullHash != "" {
+			incoming[f.FullHash] = f.Size
+		}
+	}
+	if len(incoming) > 0 {
+		confirmed, err := inv.PlanningHashes(ctx, archive, incoming, !r.f.dryRun)
+		if err != nil {
+			return fmt.Errorf("check archive inventory: %w", err)
+		}
+		opts.ArchiveHashes = confirmed
+	}
+	// Re-read after the confirmation pass: rows whose copy was just marked
+	// missing are no longer occupied, while changed rows still are.
+	rows, err = r.db.ListArchiveFiles(ctx, archive.ID)
+	if err != nil {
+		return fmt.Errorf("list archive inventory: %w", err)
+	}
+	for _, row := range rows {
+		if row.Status != storage.ArchiveStatusMissing {
+			opts.ArchivePaths = append(opts.ArchivePaths, row.RelPath)
+		}
+	}
+	return nil
+}
+
 // ensureFullHashes computes full hashes lazily for organizing files that do
 // not have one yet when the archive inventory has entries to compare against.
 // Files whose scan found no duplicate candidates store no full hash; top-up
@@ -150,12 +178,8 @@ func (r *planRunner) prepare(ctx context.Context) (plan.Prepared, error) {
 func (r *planRunner) ensureFullHashes(
 	ctx context.Context,
 	files []plan.File,
-	archiveID int64,
+	rows []storage.ArchiveFile,
 ) error {
-	rows, err := r.db.ListArchiveFiles(ctx, archiveID)
-	if err != nil {
-		return fmt.Errorf("list archive inventory: %w", err)
-	}
 	if len(rows) == 0 {
 		return nil
 	}
@@ -426,6 +450,7 @@ func writePlanCategoryBreakdown(b *strings.Builder, s plan.Stats) {
 	sum := s.Dated + s.Unsorted + s.Duplicates + notCopied
 	fmt.Fprintf(b, "  category sum:        %d\n", sum)
 	fmt.Fprintf(b, "  name collisions:     %d\n", s.CollisionsResolved)
+	fmt.Fprintf(b, "  archive collisions:  %d\n", s.ArchiveCollisions)
 }
 
 func writePlanSpaceLine(b *strings.Builder, target string, need int64) {

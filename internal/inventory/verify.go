@@ -136,12 +136,6 @@ func (s *Service) verifyDiskFile(
 	if !exists {
 		return s.addDiscoveredFile(ctx, archive, rel, info, now, report)
 	}
-	if row.Status == storage.ArchiveStatusConflict {
-		if err := s.db.SetArchiveFileStatus(ctx, row.ID, row.Status, now); err != nil {
-			return row, fmt.Errorf("refresh conflict row %q: %w", rel, err)
-		}
-		return row, nil
-	}
 	if metadataMatches(row, info) {
 		return row, nil
 	}

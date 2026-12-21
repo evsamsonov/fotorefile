@@ -132,12 +132,12 @@ func TestPlanningHashes_TwoWayChecks(t *testing.T) {
 		assert.Equal(t, "/src/seeded.jpg", updated.OriginPath.String)
 	})
 
-	t.Run("missing changed conflict rows are not confirmed", func(t *testing.T) {
+	t.Run("missing changed and legacy conflict rows are not confirmed", func(t *testing.T) {
 		a := newTestArchive(t)
 		for _, status := range []string{
 			storage.ArchiveStatusMissing,
 			storage.ArchiveStatusChanged,
-			storage.ArchiveStatusConflict,
+			"conflict",
 		} {
 			writeFile(t, filepath.Join(a.root, status+".jpg"), []byte("same"), mtime)
 			sum, err := hash.FullHash(filepath.Join(a.root, status+".jpg"))
@@ -232,6 +232,31 @@ func TestVerify_RepairsInventoryWithoutTouchingDisk(t *testing.T) {
 	assert.Zero(t, second.Changed)
 	assert.Zero(t, second.Hashes)
 	assert.Empty(t, second.Issues)
+}
+
+func TestVerify_RepairsLegacyConflictRow(t *testing.T) {
+	ctx := context.Background()
+	mtime := time.Date(2024, 3, 1, 1, 30, 0, 0, time.UTC)
+	a := newTestArchive(t)
+
+	path := filepath.Join(a.root, "legacy.jpg")
+	writeFile(t, path, []byte("legacy-content"), mtime)
+	sum, err := hash.FullHash(path)
+	require.NoError(t, err)
+	_, err = a.db.UpsertArchiveFile(ctx, storage.ArchiveFile{
+		ArchiveID: a.archive.ID,
+		RelPath:   "legacy.jpg",
+		Hash:      sql.NullString{String: sum, Valid: true},
+		Status:    "conflict",
+	})
+	require.NoError(t, err)
+
+	report, err := a.svc.Verify(ctx, a.root)
+	require.NoError(t, err)
+	assert.Equal(t, 1, report.Updated)
+	row, err := a.db.GetArchiveFile(ctx, a.archive.ID, "legacy.jpg")
+	require.NoError(t, err)
+	assert.Equal(t, storage.ArchiveStatusPresent, row.Status)
 }
 
 func TestVerify_ReportsCaseConflictWithoutMerging(t *testing.T) {

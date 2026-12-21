@@ -56,7 +56,7 @@ func TestArchiveRepository_CanonsStatesAndExactPaths(t *testing.T) {
 		Status:    ArchiveStatusUnverified,
 	})
 	require.NoError(t, err)
-	for _, status := range []string{ArchiveStatusMissing, ArchiveStatusChanged, ArchiveStatusConflict} {
+	for _, status := range []string{ArchiveStatusMissing, ArchiveStatusChanged} {
 		_, err = db.UpsertArchiveFile(ctx, ArchiveFile{
 			ArchiveID: archive.ID,
 			RelPath:   status + ".jpg",
@@ -103,12 +103,6 @@ func TestArchiveRepository_CanonsStatesAndExactPaths(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ArchiveStatusMissing, missing.Status)
 	assert.Equal(t, "/src/A.jpg", missing.OriginPath.String)
-
-	require.NoError(t, db.MarkArchiveFileConflict(ctx, missing.ID, "_conflicts/t/2019/A.jpg", now))
-	conflict, err := db.GetArchiveFile(ctx, archive.ID, "_conflicts/t/2019/A.jpg")
-	require.NoError(t, err)
-	assert.Equal(t, ArchiveStatusConflict, conflict.Status)
-	assert.Equal(t, "/src/A.jpg", conflict.OriginPath.String)
 
 	// Upserting the same path updates the row instead of duplicating it and
 	// replaces the hash rather than keeping the COALESCE'd old value.

@@ -3,7 +3,6 @@ package apply
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,14 +25,13 @@ type Options struct {
 
 // Report is the outcome of Apply, suitable for printing and tests.
 type Report struct {
-	PlanID    int64
-	Mode      string
-	Total     int // pending and previously failed ops considered
-	Done      int
-	Skipped   int
-	Errors    int
-	Conflicts int
-	Duration  time.Duration
+	PlanID   int64
+	Mode     string
+	Total    int // pending and previously failed ops considered
+	Done     int
+	Skipped  int
+	Errors   int
+	Duration time.Duration
 }
 
 // Format summarizes apply results and suggests the next CLI step.
@@ -46,9 +44,6 @@ func (r Report) Format() string {
 	fmt.Fprintf(&b, "  skipped: %d\n", r.Skipped)
 	fmt.Fprintf(&b, "  error:   %d\n", r.Errors)
 	fmt.Fprintf(&b, "  total:   %d\n", r.Total)
-	if r.Conflicts > 0 {
-		fmt.Fprintf(&b, "  conflicts moved to _conflicts/: %d\n", r.Conflicts)
-	}
 	if r.Errors > 0 {
 		fmt.Fprintf(&b, "\nSome operations failed; details are in the database and logs.\n")
 		fmt.Fprintf(
@@ -116,8 +111,8 @@ func (a *Applier) Apply(ctx context.Context, planID int64, opts Options) (Report
 			_ = a.db.SetPlanStatus(context.WithoutCancel(ctx), planID, storage.PlanStatusPending)
 			return report, fmt.Errorf("apply: %w", err)
 		}
-		status, movedConflict, opErr := a.executeOne(ctx, op, saved.TargetRoot, archive)
-		a.recordOutcome(&report, op, status, movedConflict, opErr, prog)
+		status, opErr := a.executeOne(ctx, op, saved.TargetRoot, archive)
+		a.recordOutcome(&report, op, status, opErr, prog)
 	}
 
 	report.Duration = time.Since(start)
@@ -155,7 +150,6 @@ func (a *Applier) recordOutcome(
 	report *Report,
 	op storage.Operation,
 	status string,
-	movedConflict bool,
 	opErr error,
 	prog *progress,
 ) {
@@ -166,9 +160,6 @@ func (a *Applier) recordOutcome(
 		report.Skipped++
 	default:
 		report.Errors++
-	}
-	if movedConflict {
-		report.Conflicts++
 	}
 	errDelta := int64(0)
 	if status == storage.OpStatusError {
@@ -189,11 +180,11 @@ func (a *Applier) executeOne(
 	op storage.Operation,
 	targetRoot string,
 	archive storage.Archive,
-) (status string, movedConflict bool, opErr error) {
+) (status string, opErr error) {
 	f, err := a.db.GetFile(ctx, op.FileID)
 	if err != nil {
 		_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
-		return storage.OpStatusError, false, fmt.Errorf("get file: %w", err)
+		return storage.OpStatusError, fmt.Errorf("get file: %w", err)
 	}
 	expectedHash := f.FullHash
 
@@ -206,23 +197,15 @@ func (a *Applier) executeOne(
 			Hash:    expectedHash,
 			PlanID:  op.PlanID,
 		}, nil); err != nil {
-			return storage.OpStatusError, false, fmt.Errorf("finish skip: %w", err)
+			return storage.OpStatusError, fmt.Errorf("finish skip: %w", err)
 		}
-		return storage.OpStatusSkipped, false, nil
+		return storage.OpStatusSkipped, nil
 
 	case plan.OpCopy, plan.OpMove, plan.OpMoveDup:
 		rel, err := archiveRelPath(targetRoot, op.DstPath)
 		if err != nil {
 			_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
-			return storage.OpStatusError, false, err
-		}
-		if rel != "" {
-			moved, err := a.resolveInventoryConflict(ctx, archive, rel, op.DstPath)
-			if err != nil {
-				_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
-				return storage.OpStatusError, false, err
-			}
-			movedConflict = moved
+			return storage.OpStatusError, err
 		}
 
 		var fsErr error
@@ -234,12 +217,12 @@ func (a *Applier) executeOne(
 		}
 		if fsErr != nil {
 			_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, fsErr.Error())
-			return storage.OpStatusError, movedConflict, fmt.Errorf("%s: %w", op.Op, fsErr)
+			return storage.OpStatusError, fmt.Errorf("%s: %w", op.Op, fsErr)
 		}
 		journalHash, info, err := hashPlacedCopy(op.DstPath)
 		if err != nil {
 			_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
-			return storage.OpStatusError, movedConflict, err
+			return storage.OpStatusError, err
 		}
 		inv := buildInventoryRow(archive.ID, rel, op, f, journalHash, info)
 		if err := a.db.FinishOperation(ctx, op.ID, storage.OpStatusDone, storage.JournalEntry{
@@ -249,14 +232,14 @@ func (a *Applier) executeOne(
 			Hash:    journalHash,
 			PlanID:  op.PlanID,
 		}, &inv); err != nil {
-			return storage.OpStatusError, movedConflict, fmt.Errorf("finish %s: %w", op.Op, err)
+			return storage.OpStatusError, fmt.Errorf("finish %s: %w", op.Op, err)
 		}
-		return storage.OpStatusDone, movedConflict, nil
+		return storage.OpStatusDone, nil
 
 	default:
 		err := fmt.Errorf("unknown operation type %q", op.Op)
 		_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
-		return storage.OpStatusError, false, err
+		return storage.OpStatusError, err
 	}
 }
 
@@ -272,52 +255,6 @@ func archiveRelPath(targetRoot, dstPath string) (string, error) {
 		return "", fmt.Errorf("destination %q is outside target %q", dstPath, targetRoot)
 	}
 	return filepath.ToSlash(rel), nil
-}
-
-// resolveInventoryConflict moves an existing archive file whose inventory row
-// is changed into _conflicts/ before the incoming file is placed at rel.
-func (a *Applier) resolveInventoryConflict(
-	ctx context.Context,
-	archive storage.Archive,
-	rel string,
-	dstPath string,
-) (bool, error) {
-	row, err := a.db.GetArchiveFile(ctx, archive.ID, rel)
-	if errors.Is(err, storage.ErrArchiveFileNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("get inventory row for %q: %w", rel, err)
-	}
-	if row.Status != storage.ArchiveStatusChanged {
-		return false, nil
-	}
-	if _, statErr := os.Lstat(dstPath); errors.Is(statErr, os.ErrNotExist) {
-		return false, nil
-	} else if statErr != nil {
-		return false, fmt.Errorf("stat changed archive copy %q: %w", dstPath, statErr)
-	}
-
-	conflictRel, err := moveChangedCopyAside(archive.RootPath, rel)
-	if err != nil {
-		return false, err
-	}
-	now := time.Now().UTC()
-	if err := a.db.MarkArchiveFileConflict(ctx, row.ID, conflictRel, now); err != nil {
-		if rollbackErr := restoreChangedCopy(archive.RootPath, rel, conflictRel); rollbackErr != nil {
-			return true, errors.Join(
-				fmt.Errorf("update inventory row for conflict %q: %w", conflictRel, err),
-				fmt.Errorf("restore changed copy %q: %w", rel, rollbackErr),
-			)
-		}
-		return false, fmt.Errorf("update inventory row for conflict %q: %w", conflictRel, err)
-	}
-	slog.Warn("Moved changed archive copy to _conflicts",
-		slog.String("archive", archive.RootPath),
-		slog.String("path", rel),
-		slog.String("conflict_path", conflictRel),
-	)
-	return true, nil
 }
 
 func hashPlacedCopy(dstPath string) (string, os.FileInfo, error) {

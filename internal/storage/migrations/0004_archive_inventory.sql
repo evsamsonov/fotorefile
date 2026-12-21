@@ -9,7 +9,7 @@ CREATE TABLE archives (
 );
 
 -- size and mtime stay NULL for rows seeded from the journal without a disk
--- check. status: unverified | present | missing | changed | conflict.
+-- check. status: unverified | present | missing | changed.
 CREATE TABLE archive_files (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     archive_id      INTEGER NOT NULL REFERENCES archives (id) ON DELETE CASCADE,
