@@ -21,7 +21,7 @@ func run() int {
 
 	if err := cli.ExecuteContext(ctx); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
-		return 1
+		return cli.ExitCode(err)
 	}
 	return 0
 }

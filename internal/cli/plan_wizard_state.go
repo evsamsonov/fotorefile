@@ -9,7 +9,6 @@ import (
 
 type wizardState struct {
 	sourceIDs    []int64
-	archiveIDs   []int64
 	target       string
 	mode         plan.Mode
 	layoutChoice string
@@ -39,9 +38,6 @@ func (s wizardState) toOptions() (plan.Options, error) {
 	if !s.confirm {
 		return plan.Options{}, fmt.Errorf("plan cancelled")
 	}
-	if overlap := intersectIDs(s.sourceIDs, s.archiveIDs); len(overlap) > 0 {
-		return plan.Options{}, fmt.Errorf("source and archive-source overlap: %v", overlap)
-	}
 	layout, err := resolveLayoutTpl(s.resolvedLayout())
 	if err != nil {
 		return plan.Options{}, err
@@ -55,13 +51,12 @@ func (s wizardState) toOptions() (plan.Options, error) {
 		return plan.Options{}, fmt.Errorf("abs path: %w", err)
 	}
 	return plan.Options{
-		TargetRoot:       absTarget,
-		Mode:             s.mode,
-		LayoutTpl:        layout,
-		NameTpl:          name,
-		DupPolicy:        s.dupPolicy,
-		UnsortedPolicy:   s.unsorted,
-		SourceIDs:        s.sourceIDs,
-		ArchiveSourceIDs: s.archiveIDs,
+		TargetRoot:     absTarget,
+		Mode:           s.mode,
+		LayoutTpl:      layout,
+		NameTpl:        name,
+		DupPolicy:      s.dupPolicy,
+		UnsortedPolicy: s.unsorted,
+		SourceIDs:      s.sourceIDs,
 	}, nil
 }

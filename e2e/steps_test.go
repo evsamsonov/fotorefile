@@ -107,6 +107,14 @@ func initializeScenario(ctx *godog.ScenarioContext) {
 		return os.Remove(filepath.Join(dir, filepath.FromSlash(rel)))
 	})
 
+	ctx.Step(`^I delete directory "([^"]*)"$`, func(name string) error {
+		dir, err := w.dir(name)
+		if err != nil {
+			return err
+		}
+		return os.RemoveAll(dir)
+	})
+
 	ctx.Step(`^I change content of "([^"]*)" in "([^"]*)" to "([^"]*)"$`, func(rel, name, content string) error {
 		dir, err := w.dir(name)
 		if err != nil {
@@ -474,10 +482,10 @@ func trackPlanDirs(w *world, args []string) {
 				i++
 				w.organizeDirs = appendUnique(w.organizeDirs, dirNameForPath(w, args[i]))
 			}
-		case "--archive-source":
+		case "--archive":
 			if i+1 < len(args) {
 				i++
-				w.archiveDirs = appendUnique(w.archiveDirs, dirNameForPath(w, args[i]))
+				w.targetName = dirNameForPath(w, args[i])
 			}
 		case "--target", "-t":
 			if i+1 < len(args) {

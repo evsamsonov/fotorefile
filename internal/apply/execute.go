@@ -2,9 +2,13 @@ package apply
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,25 +76,22 @@ func (a *Applier) Apply(ctx context.Context, planID int64, opts Options) (Report
 	if err != nil {
 		return Report{}, fmt.Errorf("get plan: %w", err)
 	}
-
+	archive, err := a.resolveArchive(ctx, saved.TargetRoot)
+	if err != nil {
+		return Report{}, err
+	}
 	ops, err := a.db.ListOperations(ctx, planID)
 	if err != nil {
 		return Report{}, fmt.Errorf("list operations: %w", err)
 	}
-
-	var todo []storage.Operation
+	todo := make([]storage.Operation, 0, len(ops))
 	for _, op := range ops {
 		switch op.Status {
 		case storage.OpStatusPending, storage.OpStatusError:
 			todo = append(todo, op)
 		}
 	}
-
-	report := Report{
-		PlanID: planID,
-		Mode:   saved.Mode,
-		Total:  len(todo),
-	}
+	report := Report{PlanID: planID, Mode: saved.Mode, Total: len(todo)}
 
 	prog := newProgress(opts.ProgressOut)
 	prog.begin(int64(len(todo)))
@@ -110,29 +111,8 @@ func (a *Applier) Apply(ctx context.Context, planID int64, opts Options) (Report
 			_ = a.db.SetPlanStatus(context.WithoutCancel(ctx), planID, storage.PlanStatusPending)
 			return report, fmt.Errorf("apply: %w", err)
 		}
-
-		status, opErr := a.executeOne(ctx, op)
-		switch status {
-		case storage.OpStatusDone:
-			report.Done++
-		case storage.OpStatusSkipped:
-			report.Skipped++
-		default:
-			report.Errors++
-		}
-
-		errDelta := int64(0)
-		if status == storage.OpStatusError {
-			errDelta = 1
-			slog.Warn("Operation failed",
-				slog.Int64("op_id", op.ID),
-				slog.String("op", op.Op),
-				slog.String("src", op.SrcPath),
-				slog.String("dst", op.DstPath),
-				slog.Any("error", opErr),
-			)
-		}
-		prog.tick(op.SrcPath, errDelta)
+		status, opErr := a.executeOne(ctx, op, saved.TargetRoot, archive)
+		a.recordOutcome(&report, op, status, opErr, prog)
 	}
 
 	report.Duration = time.Since(start)
@@ -154,7 +134,53 @@ func (a *Applier) Apply(ctx context.Context, planID int64, opts Options) (Report
 	return report, nil
 }
 
-func (a *Applier) executeOne(ctx context.Context, op storage.Operation) (status string, opErr error) {
+func (a *Applier) resolveArchive(ctx context.Context, targetRoot string) (storage.Archive, error) {
+	archiveRoot, err := storage.CanonicalArchiveRoot(targetRoot)
+	if err != nil {
+		return storage.Archive{}, fmt.Errorf("canonical archive root: %w", err)
+	}
+	archive, err := a.db.UpsertArchive(ctx, archiveRoot)
+	if err != nil {
+		return storage.Archive{}, fmt.Errorf("register archive: %w", err)
+	}
+	return archive, nil
+}
+
+func (a *Applier) recordOutcome(
+	report *Report,
+	op storage.Operation,
+	status string,
+	opErr error,
+	prog *progress,
+) {
+	switch status {
+	case storage.OpStatusDone:
+		report.Done++
+	case storage.OpStatusSkipped:
+		report.Skipped++
+	default:
+		report.Errors++
+	}
+	errDelta := int64(0)
+	if status == storage.OpStatusError {
+		errDelta = 1
+		slog.Warn("Operation failed",
+			slog.Int64("op_id", op.ID),
+			slog.String("op", op.Op),
+			slog.String("src", op.SrcPath),
+			slog.String("dst", op.DstPath),
+			slog.Any("error", opErr),
+		)
+	}
+	prog.tick(op.SrcPath, errDelta)
+}
+
+func (a *Applier) executeOne(
+	ctx context.Context,
+	op storage.Operation,
+	targetRoot string,
+	archive storage.Archive,
+) (status string, opErr error) {
 	f, err := a.db.GetFile(ctx, op.FileID)
 	if err != nil {
 		_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
@@ -170,12 +196,18 @@ func (a *Applier) executeOne(ctx context.Context, op storage.Operation) (status 
 			DstPath: op.DstPath,
 			Hash:    expectedHash,
 			PlanID:  op.PlanID,
-		}); err != nil {
+		}, nil); err != nil {
 			return storage.OpStatusError, fmt.Errorf("finish skip: %w", err)
 		}
 		return storage.OpStatusSkipped, nil
 
 	case plan.OpCopy, plan.OpMove, plan.OpMoveDup:
+		rel, err := archiveRelPath(targetRoot, op.DstPath)
+		if err != nil {
+			_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
+			return storage.OpStatusError, err
+		}
+
 		var fsErr error
 		switch plan.OpKind(op.Op) {
 		case plan.OpCopy:
@@ -187,19 +219,19 @@ func (a *Applier) executeOne(ctx context.Context, op storage.Operation) (status 
 			_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, fsErr.Error())
 			return storage.OpStatusError, fmt.Errorf("%s: %w", op.Op, fsErr)
 		}
-		journalHash := expectedHash
-		if journalHash == "" {
-			// Same-filesystem moves skip verified copy, so hash the destination
-			// when the scan did not persist a full hash.
-			journalHash, _ = hash.FullHash(op.DstPath)
+		journalHash, info, err := hashPlacedCopy(op.DstPath)
+		if err != nil {
+			_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
+			return storage.OpStatusError, err
 		}
+		inv := buildInventoryRow(archive.ID, rel, op, f, journalHash, info)
 		if err := a.db.FinishOperation(ctx, op.ID, storage.OpStatusDone, storage.JournalEntry{
 			OpType:  op.Op,
 			SrcPath: op.SrcPath,
 			DstPath: op.DstPath,
 			Hash:    journalHash,
 			PlanID:  op.PlanID,
-		}); err != nil {
+		}, &inv); err != nil {
 			return storage.OpStatusError, fmt.Errorf("finish %s: %w", op.Op, err)
 		}
 		return storage.OpStatusDone, nil
@@ -209,4 +241,69 @@ func (a *Applier) executeOne(ctx context.Context, op storage.Operation) (status 
 		_ = a.db.SetOperationResult(ctx, op.ID, storage.OpStatusError, err.Error())
 		return storage.OpStatusError, err
 	}
+}
+
+func archiveRelPath(targetRoot, dstPath string) (string, error) {
+	if dstPath == "" {
+		return "", nil
+	}
+	rel, err := filepath.Rel(filepath.Clean(targetRoot), filepath.Clean(dstPath))
+	if err != nil {
+		return "", fmt.Errorf("destination %q relative to target %q: %w", dstPath, targetRoot, err)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("destination %q is outside target %q", dstPath, targetRoot)
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+func hashPlacedCopy(dstPath string) (string, os.FileInfo, error) {
+	info, err := os.Stat(dstPath)
+	if err != nil {
+		return "", nil, fmt.Errorf("stat placed copy %q: %w", dstPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("placed copy %q is not a regular file", dstPath)
+	}
+	sum, err := hash.FullHash(dstPath)
+	if err != nil {
+		return "", nil, fmt.Errorf("hash placed copy %q: %w", dstPath, err)
+	}
+	if sum == "" {
+		return "", nil, fmt.Errorf("hash placed copy %q: empty hash", dstPath)
+	}
+	return sum, info, nil
+}
+
+func buildInventoryRow(
+	archiveID int64,
+	rel string,
+	op storage.Operation,
+	f storage.FileRecord,
+	journalHash string,
+	info os.FileInfo,
+) storage.ArchiveFile {
+	now := time.Now().UTC()
+	row := storage.ArchiveFile{
+		ArchiveID:  archiveID,
+		RelPath:    rel,
+		Hash:       sql.NullString{String: journalHash, Valid: true},
+		OriginPath: sql.NullString{String: op.SrcPath, Valid: op.SrcPath != ""},
+		PlacedAt:   sql.NullTime{Time: now, Valid: true},
+		Status:     storage.ArchiveStatusPresent,
+		VerifiedAt: sql.NullTime{Time: now, Valid: true},
+		Reliable:   f.Reliable,
+		Size:       sql.NullInt64{Int64: info.Size(), Valid: true},
+		Mtime:      sql.NullTime{Time: info.ModTime().UTC(), Valid: true},
+	}
+	if !f.TakenAt.IsZero() {
+		row.TakenAt = sql.NullTime{Time: f.TakenAt, Valid: true}
+	}
+	if f.TakenAtSource != "" {
+		row.TakenAtSource = sql.NullString{String: f.TakenAtSource, Valid: true}
+	}
+	if f.GroupID != 0 {
+		row.GroupKey = sql.NullString{String: strconv.FormatInt(f.GroupID, 10), Valid: true}
+	}
+	return row
 }

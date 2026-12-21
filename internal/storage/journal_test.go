@@ -64,7 +64,7 @@ func TestFinishOperation_JournalAndStatusAtomic(t *testing.T) {
 		DstPath: ops[0].DstPath,
 		Hash:    "abc",
 		PlanID:  plan.ID,
-	}))
+	}, nil))
 
 	ops, err = db.ListOperations(ctx, plan.ID)
 	require.NoError(t, err)

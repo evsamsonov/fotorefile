@@ -12,7 +12,7 @@ import (
 
 type planFlags struct {
 	sources        []string
-	archiveSources []string
+	archive        string
 	target         string
 	mode           string
 	layout         string
@@ -22,6 +22,7 @@ type planFlags struct {
 	yes            bool
 	dryRun         bool
 	sourceSet      bool
+	archiveSet     bool
 	targetSet      bool
 	modeSet        bool
 	layoutSet      bool
@@ -39,6 +40,7 @@ func (a *app) newPlanCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f.sourceSet = cmd.Flags().Changed("source")
+			f.archiveSet = cmd.Flags().Changed("archive")
 			f.targetSet = cmd.Flags().Changed("target")
 			f.modeSet = cmd.Flags().Changed("mode")
 			f.layoutSet = cmd.Flags().Changed("layout")
@@ -50,6 +52,15 @@ func (a *app) newPlanCmd() *cobra.Command {
 		},
 	}
 
+	addPlanFlags(cmd, f)
+	cmd.AddCommand(a.newPlanShowCmd())
+	cmd.AddCommand(a.newPlanExportCmd())
+	cmd.AddCommand(a.newPlanListCmd())
+	cmd.AddCommand(a.newPlanRmCmd())
+	return cmd
+}
+
+func addPlanFlags(cmd *cobra.Command, f *planFlags) {
 	cmd.Flags().StringSliceVarP(
 		&f.sources,
 		"source",
@@ -57,18 +68,20 @@ func (a *app) newPlanCmd() *cobra.Command {
 		nil,
 		"organizing source id or path (repeatable)",
 	)
-	cmd.Flags().StringSliceVar(
-		&f.archiveSources,
-		"archive-source",
-		nil,
-		"reference archive source id or path (repeatable, optional)",
-	)
+	cmd.Flags().StringSlice("archive-source", nil, "removed: use --archive")
+	_ = cmd.Flags().MarkHidden("archive-source")
 	cmd.Flags().StringVarP(
 		&f.target,
 		"target",
 		"t",
 		"",
-		"target archive directory",
+		"archive directory (compatibility alias for --archive; uses archive inventory)",
+	)
+	cmd.Flags().StringVar(
+		&f.archive,
+		"archive",
+		"",
+		"archive directory; target and inventory-backed dedup root",
 	)
 	cmd.Flags().StringVar(
 		&f.mode,
@@ -113,18 +126,32 @@ func (a *app) newPlanCmd() *cobra.Command {
 		false,
 		"build and print the plan without writing it to the database",
 	)
+}
 
-	cmd.AddCommand(a.newPlanShowCmd())
-	cmd.AddCommand(a.newPlanExportCmd())
-	cmd.AddCommand(a.newPlanListCmd())
-	cmd.AddCommand(a.newPlanRmCmd())
-	return cmd
+// validateEarlyUsage runs before the database is opened so rejected flags
+// cannot create, migrate, or otherwise modify the state database.
+func validateEarlyUsage(cmd *cobra.Command) error {
+	if cmd.Name() != "plan" {
+		return nil
+	}
+	if flag := cmd.Flags().Lookup("archive-source"); flag != nil && flag.Changed {
+		return UsageErrorf(
+			"--archive-source was removed; use --archive <path> instead " +
+				"(archive mode reads existing files from the archive inventory)",
+		)
+	}
+	if cmd.Flags().Changed("archive") && cmd.Flags().Changed("target") {
+		return UsageErrorf(
+			"--archive and --target cannot be used together; pass the archive directory with --archive <path>",
+		)
+	}
+	return nil
 }
 
 // nonInteractive requires every planning choice, including confirmation, to
 // have been set explicitly on the command line.
 func (f *planFlags) nonInteractive() bool {
-	return f.sourceSet && f.targetSet && f.modeSet && f.layoutSet &&
+	return f.sourceSet && (f.targetSet || f.archiveSet) && f.modeSet && f.layoutSet &&
 		f.nameSet && f.dupPolicySet && f.unsortedSet && f.yesSet && f.yes
 }
 
@@ -195,7 +222,7 @@ func resolveNameTpl(s string) (string, error) {
 	return s, nil
 }
 
-func optionsFromFlags(f *planFlags, sourceIDs, archiveIDs []int64) (plan.Options, error) {
+func optionsFromFlags(f *planFlags, sourceIDs []int64) (plan.Options, error) {
 	mode, err := parseMode(f.mode)
 	if err != nil {
 		return plan.Options{}, err
@@ -216,20 +243,23 @@ func optionsFromFlags(f *planFlags, sourceIDs, archiveIDs []int64) (plan.Options
 	if err != nil {
 		return plan.Options{}, err
 	}
-	if strings.TrimSpace(f.target) == "" {
-		return plan.Options{}, fmt.Errorf("target is required")
+	target := strings.TrimSpace(f.target)
+	if f.archiveSet {
+		target = strings.TrimSpace(f.archive)
+	}
+	if target == "" {
+		return plan.Options{}, fmt.Errorf("archive is required (use --archive <path>)")
 	}
 	if len(sourceIDs) == 0 {
 		return plan.Options{}, fmt.Errorf("at least one --source is required")
 	}
 	return plan.Options{
-		TargetRoot:       f.target,
-		Mode:             mode,
-		LayoutTpl:        layout,
-		NameTpl:          name,
-		DupPolicy:        dup,
-		UnsortedPolicy:   unsorted,
-		SourceIDs:        sourceIDs,
-		ArchiveSourceIDs: archiveIDs,
+		TargetRoot:     target,
+		Mode:           mode,
+		LayoutTpl:      layout,
+		NameTpl:        name,
+		DupPolicy:      dup,
+		UnsortedPolicy: unsorted,
+		SourceIDs:      sourceIDs,
 	}, nil
 }

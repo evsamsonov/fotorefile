@@ -54,8 +54,12 @@ func (w *planWizard) run(ctx context.Context) (plan.Options, error) {
 
 func (w *planWizard) seedState(ctx context.Context, sources []storage.SourceSummary) (wizardState, error) {
 	f := w.f
+	target := f.target
+	if f.archiveSet {
+		target = f.archive
+	}
 	s := wizardState{
-		target:       f.target,
+		target:       target,
 		mode:         plan.ModeCopy,
 		layoutChoice: template.DefaultStructure,
 		nameChoice:   template.DefaultName,
@@ -106,13 +110,6 @@ func (w *planWizard) seedState(ctx context.Context, sources []storage.SourceSumm
 	} else if len(sources) == 1 {
 		s.sourceIDs = []int64{sources[0].ID}
 	}
-	if len(f.archiveSources) > 0 {
-		ids, err := resolveSourceRefs(ctx, w.db, f.archiveSources)
-		if err != nil {
-			return s, err
-		}
-		s.archiveIDs = ids
-	}
 	return s, nil
 }
 
@@ -131,7 +128,6 @@ func (w *planWizard) loadFiles(ctx context.Context, sources []storage.SourceSumm
 func runWizardForm(sources []storage.SourceSummary, files []plan.File, s *wizardState) error {
 	form := huh.NewForm(
 		sourcesGroup(sources, s),
-		archivesGroup(sources, s),
 		targetModeGroup(s),
 		layoutSelectGroup(files, s),
 		layoutCustomGroup(s),
@@ -161,20 +157,6 @@ func sourcesGroup(sources []storage.SourceSummary, s *wizardState) *huh.Group {
 				return nil
 			}),
 	)
-}
-
-func archivesGroup(sources []storage.SourceSummary, s *wizardState) *huh.Group {
-	return huh.NewGroup(
-		huh.NewMultiSelect[int64]().
-			Title("Existing archive (optional)").
-			Description("Reference sources: matching content is left untouched").
-			OptionsFunc(func() []huh.Option[int64] {
-				return archiveOptions(sources, s.sourceIDs)
-			}, &s.sourceIDs).
-			Value(&s.archiveIDs),
-	).WithHideFunc(func() bool {
-		return len(archiveOptions(sources, s.sourceIDs)) == 0
-	})
 }
 
 func targetModeGroup(s *wizardState) *huh.Group {
@@ -346,39 +328,19 @@ func sourceOptions(sources []storage.SourceSummary) []huh.Option[int64] {
 	return opts
 }
 
-func archiveOptions(sources []storage.SourceSummary, organizing []int64) []huh.Option[int64] {
-	org := make(map[int64]bool, len(organizing))
-	for _, id := range organizing {
-		org[id] = true
-	}
-	opts := make([]huh.Option[int64], 0, len(sources))
-	for _, src := range sources {
-		if org[src.ID] {
-			continue
-		}
-		label := fmt.Sprintf("#%d  %s  (%d files)", src.ID, src.RootPath, src.FileCount)
-		opts = append(opts, huh.NewOption(label, src.ID))
-	}
-	return opts
-}
-
 func confirmDescription(files []plan.File, s *wizardState) string {
 	layout := s.resolvedLayout()
 	name := s.resolvedName()
 	opts := plan.Options{
-		TargetRoot:       s.target,
-		Mode:             s.mode,
-		LayoutTpl:        layout,
-		NameTpl:          name,
-		DupPolicy:        s.dupPolicy,
-		UnsortedPolicy:   s.unsorted,
-		SourceIDs:        s.sourceIDs,
-		ArchiveSourceIDs: s.archiveIDs,
+		TargetRoot:     s.target,
+		Mode:           s.mode,
+		LayoutTpl:      layout,
+		NameTpl:        name,
+		DupPolicy:      s.dupPolicy,
+		UnsortedPolicy: s.unsorted,
+		SourceIDs:      s.sourceIDs,
 	}
-	ids := make([]int64, 0, len(s.sourceIDs)+len(s.archiveIDs))
-	ids = append(ids, s.sourceIDs...)
-	ids = append(ids, s.archiveIDs...)
-	prepared, err := plan.Prepare(filterSources(files, ids), opts)
+	prepared, err := plan.Prepare(filterSources(files, s.sourceIDs), opts)
 	var need int64
 	statsLine := ""
 	if err != nil {
@@ -398,8 +360,8 @@ func confirmDescription(files []plan.File, s *wizardState) string {
 		}
 	}
 	return fmt.Sprintf(
-		"sources=%s archives=%s\nmode=%s layout=%s name=%s\n%s\nspace: need %s / available %s%s",
-		joinIDs(s.sourceIDs), joinIDs(s.archiveIDs),
+		"sources=%s archive=%s\nmode=%s layout=%s name=%s\n%s\nspace: need %s / available %s%s",
+		joinIDs(s.sourceIDs), s.target,
 		s.mode, layout, name, statsLine,
 		formatBytes(need), availStr, shortage,
 	)

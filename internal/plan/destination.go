@@ -7,8 +7,9 @@ import (
 )
 
 type placedFile struct {
-	file File
-	op   PlannedOp
+	file     File
+	op       PlannedOp
+	reserved bool
 }
 
 func assignDestinations(files []File, opts Options) ([]placedFile, error) {

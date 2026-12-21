@@ -24,7 +24,7 @@ func TestRenameMates_CounterExhausted(t *testing.T) {
 		counts[pathKey(filepath.Join(dir, stem+suffix+ext))] = 1
 	}
 
-	_, err := renameMates(placed, []int{0}, counts)
+	_, err := renameMates(placed, []int{0}, counts, true)
 	if err == nil {
 		t.Fatal("expected collision resolution to fail")
 	}
@@ -53,7 +53,7 @@ func TestResolveCollisions_NFCNFD(t *testing.T) {
 		},
 	}
 
-	n, err := resolveCollisions(placed)
+	n, _, err := resolveCollisions(placed)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 

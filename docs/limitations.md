@@ -147,6 +147,31 @@ network filesystems, even when the filesystem claims POSIX compatibility.
 A lock failure is reported as a database-in-use error rather than risking two
 writers. See [recovery.md](recovery.md) for lock behavior.
 
+## Archive inventory is a cache
+
+The archive inventory lives in the SQLite database and is a cache of what is on
+disk, not an authority of its own. It is updated by `apply` and verified against
+the filesystem before a file is skipped as already present. If files are copied,
+deleted, renamed or changed inside an archive by hand, run
+`fotorefile archive verify <archive-path>` before the next top-up plan; `verify`
+adds missing rows, marks deleted files `missing`, and records changed files as
+`changed`. `verify` and `apply` never move, rename, delete or overwrite
+existing archive files: if a top-up plan lands on a path already occupied in the
+archive (including by a `changed` copy), `plan` gives the incoming file the next
+free `_01`, `_02`, … suffix and leaves the existing file untouched. If an
+unrelated file appears at a planned destination between `plan` and `apply`, that
+operation fails with `destination already exists`, both files stay intact, and
+the remaining operations continue. `verify` never reports missing files as
+zero-exit errors — discrepancies are exit code `0` with details on `stderr`.
+
+If the database is lost, the archive inventory is lost with it; register it
+again with `archive verify <archive-path>` instead of retyping years of
+metadata. Inventory uniqueness is exact per relative path: paths that differ
+only by letter case are stored separately, and `archive verify` reports them as
+a conflict on case-sensitive filesystems. Deduplication is scoped to one
+archive; there is no cross-archive deduplication, and `--archive-source` has
+been removed (use `--archive <path>`).
+
 ## Windows is not supported
 
 Release archives are built for Linux and macOS only. Windows code may compile,

@@ -185,6 +185,29 @@ func TestMove_ForeignDestination_NotOverwritten(t *testing.T) {
 	assert.Equal(t, "unrelated-foreign-file", string(got))
 }
 
+func TestCopyAndMove_DirectoryDestination_ErrExists(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.bin")
+	dst := filepath.Join(dir, "dst-dir")
+	mustWrite(t, src, []byte("source-content"))
+	require.NoError(t, os.MkdirAll(dst, 0o755))
+
+	for name, op := range map[string]func(string, string, string) error{
+		"copy": apply.Copy,
+		"move": apply.Move,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := op(src, dst, "")
+			assert.ErrorIs(t, err, apply.ErrExists)
+			_, err = os.Stat(src)
+			assert.NoError(t, err, "source must remain when destination is a directory")
+			info, err := os.Stat(dst)
+			require.NoError(t, err)
+			assert.True(t, info.IsDir())
+		})
+	}
+}
+
 func TestCopy_ResumeIgnoresOrphanedTmpFiles(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.bin")

@@ -14,6 +14,7 @@ The default database is `~/.fotorefile/db.sqlite`, overridden by `--db`:
 
 - registered sources,
 - file metadata and hashes,
+- registered archives and their inventory,
 - saved plans and their operations,
 - the journal of applied operations and deletions.
 
@@ -48,7 +49,10 @@ a guaranteed full metadata recompute:
    fotorefile plan ...
    ```
 
-   Use the same `--db` path if you used a custom location.
+   Use the same `--db` path if you used a custom location. After rebuilding a
+   database for existing archives, run `fotorefile archive verify <archive-path>`
+   for each archive so the inventory matches the files on disk before the next
+   top-up plan.
 
 A fresh database has no plans and no deletion journal. Keep the old file until
 you are sure you no longer need that history. Never copy a database while a
@@ -71,8 +75,12 @@ What happens on resume:
 - Operations already recorded as done are skipped.
 - A destination that already has the expected hash is treated as already
   completed.
-- A destination with different content is never overwritten; that operation is
-  reported as an error.
+- A destination with different content or a directory is never overwritten or
+  moved; that operation is reported as `destination already exists` and an
+  error, while the source and the existing file stay intact.
+- Existing archive files are never moved or renamed. If a path is already
+  occupied when planning, `plan` assigns the incoming file a free `_01`, `_02`,
+  … suffix instead of reusing the path.
 - An interrupted same-filesystem `move` is recognized when the source is gone
   and the destination has the expected hash.
 - Incomplete temporary copies use the `.fotorefile-tmp-*` prefix in the target
@@ -81,8 +89,10 @@ What happens on resume:
 
 Do not edit operation rows in the database to "fix" a plan. Re-run `apply`; if
 an operation keeps failing, check free space, permissions, whether the source
-still exists, and whether an unrelated file occupies the destination. Use
-`plan show <id>` and `--verbose` for details.
+still exists, and whether an unrelated file occupies the destination. A file
+that appeared between `plan` and `apply` can be removed manually before
+re-running `apply <id>`, or you can run `archive verify <archive-path>` and
+build a new plan. Use `plan show <id>` and `--verbose` for details.
 
 An interruption does not roll back operations that already completed. In
 `move` mode some sources may already be gone; the journal records where they

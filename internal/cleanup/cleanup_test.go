@@ -209,6 +209,12 @@ func createPlan(t *testing.T, db *storage.DB, in storage.CreatePlanInput) storag
 func markPlanApplied(t *testing.T, db *storage.DB, planID int64) {
 	t.Helper()
 	ctx := context.Background()
+	saved, err := db.GetPlan(ctx, planID)
+	require.NoError(t, err)
+	root, err := storage.CanonicalArchiveRoot(saved.TargetRoot)
+	require.NoError(t, err)
+	archive, err := db.UpsertArchive(ctx, root)
+	require.NoError(t, err)
 	ops, err := db.ListOperations(ctx, planID)
 	require.NoError(t, err)
 	require.NotEmpty(t, ops)
@@ -218,6 +224,28 @@ func markPlanApplied(t *testing.T, db *storage.DB, planID int64) {
 			status = storage.OpStatusDone
 		}
 		require.NoError(t, db.SetOperationResult(ctx, op.ID, status, ""))
+		if status != storage.OpStatusDone || op.DstPath == "" {
+			continue
+		}
+		rel, err := filepath.Rel(saved.TargetRoot, op.DstPath)
+		require.NoError(t, err)
+		info, err := os.Stat(op.DstPath)
+		require.NoError(t, err)
+		data, err := os.ReadFile(op.DstPath)
+		require.NoError(t, err)
+		now := time.Now().UTC()
+		_, err = db.UpsertArchiveFile(ctx, storage.ArchiveFile{
+			ArchiveID:  archive.ID,
+			RelPath:    filepath.ToSlash(rel),
+			Size:       sql.NullInt64{Int64: info.Size(), Valid: true},
+			Mtime:      sql.NullTime{Time: info.ModTime().UTC(), Valid: true},
+			Hash:       sql.NullString{String: hashOf(data), Valid: true},
+			OriginPath: sql.NullString{String: op.SrcPath, Valid: true},
+			PlacedAt:   sql.NullTime{Time: now, Valid: true},
+			Status:     storage.ArchiveStatusPresent,
+			VerifiedAt: sql.NullTime{Time: now, Valid: true},
+		})
+		require.NoError(t, err)
 	}
 }
 
@@ -374,6 +402,18 @@ func TestBuildReport_RejectsUnsafeCandidates(t *testing.T) {
 	}
 }
 
+func TestBuildReport_ArchiveLookupErrorIsNotIgnored(t *testing.T) {
+	f := newFixture(t, true)
+	_, err := f.db.Exec(`DROP TABLE archive_files`)
+	require.NoError(t, err)
+	_, err = f.db.Exec(`DROP TABLE archives`)
+	require.NoError(t, err)
+
+	_, err = NewBuilder(f.db).BuildReport(f.ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "archives")
+}
+
 func TestDelete_DeletesVerifiedCandidateAndJournals(t *testing.T) {
 	f := newFixture(t, true)
 	report, err := NewBuilder(f.db).BuildReport(f.ctx)
@@ -484,7 +524,7 @@ func TestDelete_RepeatedPlans_DeleteOnceWithoutErrors(t *testing.T) {
 	assert.Equal(t, 1, countJournal(t, f.db))
 }
 
-func TestBuildReport_ArchiveSourceResolvesCanonical(t *testing.T) {
+func TestBuildReport_ArchiveInventoryResolvesCanonical(t *testing.T) {
 	ctx := context.Background()
 	db, err := storage.New(filepath.Join(t.TempDir(), "db.sqlite"))
 	require.NoError(t, err)
@@ -503,25 +543,38 @@ func TestBuildReport_ArchiveSourceResolvesCanonical(t *testing.T) {
 
 	src, err := db.UpsertSource(ctx, srcRoot)
 	require.NoError(t, err)
-	archive, err := db.UpsertSource(ctx, archiveRoot)
+	root, err := storage.CanonicalArchiveRoot(archiveRoot)
+	require.NoError(t, err)
+	archive, err := db.UpsertArchive(ctx, root)
+	require.NoError(t, err)
+	info, err := os.Stat(archivePath)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	_, err = db.UpsertArchiveFile(ctx, storage.ArchiveFile{
+		ArchiveID:  archive.ID,
+		RelPath:    "2019/x.jpg",
+		Size:       sql.NullInt64{Int64: info.Size(), Valid: true},
+		Mtime:      sql.NullTime{Time: info.ModTime().UTC(), Valid: true},
+		Hash:       sql.NullString{String: hash, Valid: true},
+		PlacedAt:   sql.NullTime{Time: now, Valid: true},
+		Status:     storage.ArchiveStatusPresent,
+		VerifiedAt: sql.NullTime{Time: now, Valid: true},
+	})
 	require.NoError(t, err)
 
-	now := time.Now()
 	require.NoError(t, db.UpsertFiles(ctx, []storage.FileRecord{
 		fileRecord(src.ID, "inbox/x.jpg", hash, now),
-		fileRecord(archive.ID, "2019/x.jpg", hash, now),
 	}))
 
 	candidateID := fileIDsByRelPath(t, db, src.ID)["inbox/x.jpg"]
 	plan := createPlan(t, db, storage.CreatePlanInput{
-		Mode:             "copy",
-		TargetRoot:       t.TempDir(),
-		LayoutTpl:        "year-month",
-		NameTpl:          "datetime-orig",
-		DupPolicy:        "keep-in-place",
-		UnsortedPolicy:   "unsorted-dir",
-		SourceIDs:        []int64{src.ID},
-		ArchiveSourceIDs: []int64{archive.ID},
+		Mode:           "copy",
+		TargetRoot:     archiveRoot,
+		LayoutTpl:      "year-month",
+		NameTpl:        "datetime-orig",
+		DupPolicy:      "keep-in-place",
+		UnsortedPolicy: "unsorted-dir",
+		SourceIDs:      []int64{src.ID},
 		Ops: []storage.CreateOpInput{{
 			FileID:   candidateID,
 			SrcPath:  candidatePath,
